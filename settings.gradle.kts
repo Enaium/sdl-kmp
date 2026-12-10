@@ -24,6 +24,7 @@ rootProject.name = "sdl-kmp"
 include(":sdl-kmp")
 
 include(":examples:sdl_renderer")
+include(":benchmarks")
 include(":examples:sdl_renderer:android")
 // Leaf name must differ from the :android-jvm library project (jni/android-jvm):
 // AGP 9's task graph wires per-project-name and duplicate leaves cause a

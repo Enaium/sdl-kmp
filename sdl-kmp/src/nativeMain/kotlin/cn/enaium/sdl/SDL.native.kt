@@ -266,15 +266,7 @@ internal class NativeSDLRenderer internal constructor(raw: CPointer<SDL_Renderer
             SDL_GetRenderDrawColor(check(), r.ptr, g.ptr, b.ptr, a.ptr)
             SDLColor(r.value.toInt(), g.value.toInt(), b.value.toInt(), a.value.toInt())
         }
-        set(value) {
-            SDL_SetRenderDrawColor(
-                check(),
-                value.r.toUByte(),
-                value.g.toUByte(),
-                value.b.toUByte(),
-                value.a.toUByte(),
-            )
-        }
+        set(value) = setDrawColor(value.r, value.g, value.b, value.a)
 
     override val outputSize: SDLPoint
         get() = memScoped {
@@ -381,23 +373,19 @@ internal class NativeSDLRenderer internal constructor(raw: CPointer<SDL_Renderer
         SDL_RenderPresent(check())
     }
 
-    override fun fillRect(rect: SDLRect): Boolean = memScoped {
-        val r = alloc<SDL_FRect>()
-        r.x = rect.x.toFloat()
-        r.y = rect.y.toFloat()
-        r.w = rect.width.toFloat()
-        r.h = rect.height.toFloat()
-        SDL_RenderFillRect(check(), r.ptr)
+    override fun setDrawColor(r: Int, g: Int, b: Int, a: Int) {
+        SDL_SetRenderDrawColor(check(), r.toUByte(), g.toUByte(), b.toUByte(), a.toUByte())
     }
 
-    override fun drawRect(rect: SDLRect): Boolean = memScoped {
-        val r = alloc<SDL_FRect>()
-        r.x = rect.x.toFloat()
-        r.y = rect.y.toFloat()
-        r.w = rect.width.toFloat()
-        r.h = rect.height.toFloat()
-        SDL_RenderRect(check(), r.ptr)
-    }
+    override fun fillRect(rect: SDLRect): Boolean = fillRect(rect.x, rect.y, rect.width, rect.height)
+
+    // The C helper builds the SDL_FRect on the stack; a memScoped struct per
+    // call was the dominant cost of fill-heavy render loops.
+    override fun fillRect(x: Int, y: Int, width: Int, height: Int): Boolean =
+        SDL_kmp_RenderFillRect(check(), x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat())
+
+    override fun drawRect(rect: SDLRect): Boolean =
+        SDL_kmp_RenderDrawRect(check(), rect.x.toFloat(), rect.y.toFloat(), rect.width.toFloat(), rect.height.toFloat())
 
     override fun drawLine(x1: Int, y1: Int, x2: Int, y2: Int): Boolean =
         SDL_RenderLine(check(), x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat())

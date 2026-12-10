@@ -154,8 +154,22 @@ interface SDLRenderer : AutoCloseable {
     /** Presents the rendered frame to the window. */
     fun present()
 
+    /**
+     * Sets the drawing color from scalar components.
+     *
+     * Equivalent to assigning [drawColor], but does not allocate an
+     * [SDLColor]; prefer it in draw loops.
+     */
+    fun setDrawColor(r: Int, g: Int, b: Int, a: Int = 255)
+
     /** Fills [rect] with the current [drawColor]. */
     fun fillRect(rect: SDLRect): Boolean
+
+    /**
+     * Fills a rectangle with the current [drawColor] without allocating an
+     * [SDLRect]; the scalar fast path for draw loops.
+     */
+    fun fillRect(x: Int, y: Int, width: Int, height: Int): Boolean
 
     /** Draws an outline of [rect] with the current [drawColor]. */
     fun drawRect(rect: SDLRect): Boolean

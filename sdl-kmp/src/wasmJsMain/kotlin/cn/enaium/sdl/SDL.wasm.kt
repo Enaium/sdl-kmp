@@ -185,7 +185,7 @@ private class WasmRenderer(handle: Int) : SDLRenderer {
             sdl_kmp_GetRenderDrawColor(renderer)
             return SDLColor(r32(0), r32(1), r32(2), r32(3))
         }
-        set(value) { sdl_kmp_SetRenderDrawColor(renderer, value.r, value.g, value.b, value.a) }
+        set(value) = setDrawColor(value.r, value.g, value.b, value.a)
 
     override val outputSize: SDLPoint
         get() {
@@ -244,8 +244,14 @@ private class WasmRenderer(handle: Int) : SDLRenderer {
     override fun clear(): Boolean = sdl_kmp_RenderClear(renderer) != 0
     override fun present() = sdl_kmp_RenderPresent(renderer)
 
-    override fun fillRect(rect: SDLRect): Boolean =
-        sdl_kmp_RenderFillRect(renderer, rect.x.toDouble(), rect.y.toDouble(), rect.width.toDouble(), rect.height.toDouble()) != 0
+    override fun setDrawColor(r: Int, g: Int, b: Int, a: Int) {
+        sdl_kmp_SetRenderDrawColor(renderer, r, g, b, a)
+    }
+
+    override fun fillRect(rect: SDLRect): Boolean = fillRect(rect.x, rect.y, rect.width, rect.height)
+
+    override fun fillRect(x: Int, y: Int, width: Int, height: Int): Boolean =
+        sdl_kmp_RenderFillRect(renderer, x.toDouble(), y.toDouble(), width.toDouble(), height.toDouble()) != 0
 
     override fun drawRect(rect: SDLRect): Boolean =
         sdl_kmp_RenderRect(renderer, rect.x.toDouble(), rect.y.toDouble(), rect.width.toDouble(), rect.height.toDouble()) != 0

@@ -11,7 +11,7 @@ Kotlin Multiplatform bindings for [SDL3](https://github.com/libsdl-org/SDL), wit
 - **Native (Kotlin/Native)**: the SDL3 static library from this repository's `SDL` submodule is compiled per target with CMake and **embedded into the published klib**, so consumers get a fully self-contained binary (no dynamic SDL3 dependency). This includes the Android native targets (`androidNative*`), cross-compiled with the Android NDK.
 - **Android (JVM)**: the Android target of `sdl-kmp` plus its `sdl-kmp-android-jvm` companion AAR package the Kotlin bindings, SDL's own `android-project` Java layer (`org.libsdl.app.SDLActivity` and friends) and the per-ABI `libsdl_jni.so` (SDL3 + JNI bridge, built with the NDK from the same `jni/` sources). Depend on `sdl-kmp` alone in `commonMain`; an application written entirely in Kotlin extends `org.libsdl.app.SDLActivity`, returns `"sdl_jni"` from `getLibraries()` and overrides `main()` with its own loop — no native code, no SDL Java code to copy.
 
-All three implementations build SDL3 from the pinned `SDL` submodule, which tracks the upstream SDL 3.4.18 release and is compiled unmodified.
+All three implementations build SDL3 from the pinned `SDL` submodule, which tracks the upstream SDL 3.4.22 release and is compiled unmodified.
 
 ## Supported platforms
 
@@ -33,7 +33,7 @@ Not supported: watchOS (SDL3 has no watchOS support) and visionOS (Kotlin/Native
 
 Versions are `<this library>-fixed.<pinned SDL release>`: the wrapper is
 versioned independently and the suffix records the exact upstream release it
-wraps (e.g. `1.0.14-fixed.3.4.18`). The same string is used for the npm
+wraps (e.g. `1.0.15-fixed.3.4.22`). The same string is used for the npm
 package, so Maven and npm stay aligned.
 
 `build.gradle.kts`:
@@ -42,7 +42,7 @@ package, so Maven and npm stay aligned.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("cn.enaium.sdl:sdl-kmp:1.0.14-fixed.3.4.18")
+            implementation("cn.enaium.sdl:sdl-kmp:1.0.15-fixed.3.4.22")
         }
     }
 }
@@ -218,7 +218,7 @@ to the Kotlin wasmJs actuals. Building it requires the Emscripten SDK (see
 The module and the glue are published as the `@enaium/sdl-kmp` npm
 package (`:sdl-kmp:assembleWasmNpm` stages it in `build/npm` and
 `:sdl-kmp:publishWasmNpm` publishes it; it uses the project version, e.g.
-`1.0.14-fixed.3.4.18`). The npm token is read from the user-level Gradle
+`1.0.15-fixed.3.4.22`). The npm token is read from the user-level Gradle
 properties file
 (`npm.publish.key` in `~/.gradle/gradle.properties`, or
 `-Pnpm.publish.key=<token>`), like the Maven Central and signing
@@ -304,9 +304,43 @@ Kotlin/Native or the NDK.
 adb install -r examples/sdl_renderer/android-jvm-app/build/outputs/apk/debug/android-jvm-app-debug.apk
 ```
 
+## Benchmarks
+
+`:benchmarks` renders 5000 randomly sized/coloured squares that bounce off
+the window edges, once through `SDL_Renderer` and once through the SDL_GPU
+API, and reports per-frame timings: `sim` (simulation), `submit` (the CPU
+cost of the draw calls) and `wait` (swapchain). The simulation is identical
+on every platform, so the numbers compare the Kotlin/Native bindings directly
+against the JVM (JNI) bindings.
+
+```bash
+# JVM (the build adds -XstartOnFirstThread / --enable-native-access on macOS)
+./gradlew :benchmarks:jvmRun -PbenchArgs="-frames 1000"
+
+# Kotlin/Native release
+./gradlew :benchmarks:linkReleaseExecutableMacosArm64
+./benchmarks/build/bin/macosArm64/releaseExecutable/benchmarks.kexe -frames 1000
+
+# Options: -variant renderer|gpu|all, -squares N, -frames N, -warmup N,
+#          -width/-height, -verify (read the frame back), -shot <file.bmp>
+```
+
+macOS arm64, 5000 squares, 1280x720, 1000 frames (Metal), per-frame CPU time:
+
+| variant | Kotlin/Native release | JVM |
+| --- | --- | --- |
+| `SDL_Renderer` (5000 fills + colour changes) | 0.71–0.93 ms | 0.73 ms |
+| `SDL_GPU` (30k vertices, one draw call) | 0.45–0.48 ms | 0.52 ms |
+
+Both variants are swapchain-bound in wall time (60–120 fps depending on the
+display), so `wait_ms` is excluded from the comparison. The bindings expose
+allocation-free draw fast paths (`setDrawColor(r, g, b, a)` and
+`fillRect(x, y, w, h)`), and the native `fillRect`/`drawRect` build the
+`SDL_FRect` in a C helper instead of allocating a `memScope` per call.
+
 ## Vendored SDL
 
-The `SDL` submodule tracks the upstream SDL 3.4.18 release commit and is built unmodified; no local patches are applied. Moving to a newer SDL means updating the submodule pointer and rebuilding the per-target static libraries, which are recompiled from the pinned sources automatically.
+The `SDL` submodule tracks the upstream SDL 3.4.22 release commit and is built unmodified; no local patches are applied. Moving to a newer SDL means updating the submodule pointer and rebuilding the per-target static libraries, which are recompiled from the pinned sources automatically.
 
 ## Development
 

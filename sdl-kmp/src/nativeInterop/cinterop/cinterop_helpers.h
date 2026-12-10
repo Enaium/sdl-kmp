@@ -40,6 +40,16 @@
 bool SDL_kmp_SetError(const char *message);
 
 /*
+ * Scalar rectangle helpers for SDL_Renderer. Building an SDL_FRect in Kotlin
+ * allocates it in a memScope on every call, which costs more than the SDL
+ * call itself in fill-heavy loops; these build the rect on the C stack.
+ * Defined in sdl_helpers.c (merged into libSDL3.a).
+ */
+struct SDL_Renderer;
+bool SDL_kmp_RenderFillRect(struct SDL_Renderer *renderer, float x, float y, float w, float h);
+bool SDL_kmp_RenderDrawRect(struct SDL_Renderer *renderer, float x, float y, float w, float h);
+
+/*
  * Vulkan surface helpers with a stable cross-platform signature. SDL3's
  * VkSurfaceKHR is a uint64_t on 32-bit targets without Vulkan headers but a
  * pointer on 64-bit targets, which would otherwise split the cinterop

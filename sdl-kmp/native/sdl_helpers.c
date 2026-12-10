@@ -35,6 +35,20 @@ bool SDL_kmp_SetError(const char *message)
     return SDL_SetError("%s", message);
 }
 
+#include <SDL3/SDL_render.h>
+
+bool SDL_kmp_RenderFillRect(struct SDL_Renderer *renderer, float x, float y, float w, float h)
+{
+    SDL_FRect rect = { x, y, w, h };
+    return SDL_RenderFillRect(renderer, &rect);
+}
+
+bool SDL_kmp_RenderDrawRect(struct SDL_Renderer *renderer, float x, float y, float w, float h)
+{
+    SDL_FRect rect = { x, y, w, h };
+    return SDL_RenderRect(renderer, &rect);
+}
+
 #include <SDL3/SDL_log.h>
 
 void SDL_kmp_LogMessage(int category, unsigned int priority, const char *message)

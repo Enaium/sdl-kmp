@@ -330,9 +330,7 @@ internal class JvmSDLRenderer internal constructor(ptr: Long) : SDLRenderer {
             val c = Jni.getRenderDrawColor(ptr)
             return SDLColor(c[0], c[1], c[2], c[3])
         }
-        set(value) {
-            Jni.setRenderDrawColor(ptr, value.r, value.g, value.b, value.a)
-        }
+        set(value) = setDrawColor(value.r, value.g, value.b, value.a)
 
     override val outputSize: SDLPoint
         get() {
@@ -401,8 +399,14 @@ internal class JvmSDLRenderer internal constructor(ptr: Long) : SDLRenderer {
         Jni.renderPresent(ptr)
     }
 
-    override fun fillRect(rect: SDLRect): Boolean =
-        Jni.renderFillRect(ptr, rect.x.toFloat(), rect.y.toFloat(), rect.width.toFloat(), rect.height.toFloat())
+    override fun setDrawColor(r: Int, g: Int, b: Int, a: Int) {
+        Jni.setRenderDrawColor(ptr, r, g, b, a)
+    }
+
+    override fun fillRect(rect: SDLRect): Boolean = fillRect(rect.x, rect.y, rect.width, rect.height)
+
+    override fun fillRect(x: Int, y: Int, width: Int, height: Int): Boolean =
+        Jni.renderFillRect(ptr, x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat())
 
     override fun drawRect(rect: SDLRect): Boolean =
         Jni.renderRect(ptr, rect.x.toFloat(), rect.y.toFloat(), rect.width.toFloat(), rect.height.toFloat())
