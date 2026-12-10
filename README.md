@@ -33,7 +33,7 @@ Not supported: watchOS (SDL3 has no watchOS support) and visionOS (Kotlin/Native
 
 Versions are `<this library>-fixed.<pinned SDL release>`: the wrapper is
 versioned independently and the suffix records the exact upstream release it
-wraps (e.g. `1.0.15-fixed.3.4.22`). The same string is used for the npm
+wraps (e.g. `1.0.16-fixed.3.4.22`). The same string is used for the npm
 package, so Maven and npm stay aligned.
 
 `build.gradle.kts`:
@@ -42,7 +42,7 @@ package, so Maven and npm stay aligned.
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("cn.enaium.sdl:sdl-kmp:1.0.15-fixed.3.4.22")
+            implementation("cn.enaium.sdl:sdl-kmp:1.0.16-fixed.3.4.22")
         }
     }
 }
@@ -218,7 +218,7 @@ to the Kotlin wasmJs actuals. Building it requires the Emscripten SDK (see
 The module and the glue are published as the `@enaium/sdl-kmp` npm
 package (`:sdl-kmp:assembleWasmNpm` stages it in `build/npm` and
 `:sdl-kmp:publishWasmNpm` publishes it; it uses the project version, e.g.
-`1.0.15-fixed.3.4.22`). The npm token is read from the user-level Gradle
+`1.0.16-fixed.3.4.22`). The npm token is read from the user-level Gradle
 properties file
 (`npm.publish.key` in `~/.gradle/gradle.properties`, or
 `-Pnpm.publish.key=<token>`), like the Maven Central and signing

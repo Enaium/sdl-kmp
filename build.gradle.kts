@@ -13,5 +13,5 @@ allprojects {
     // versioned on its own, and the suffix records the exact upstream release
     // it wraps. The whole string is also valid semver, so the npm package
     // published from :sdl-kmp uses it unchanged.
-    version = "1.0.15-fixed.3.4.22"
+    version = "1.0.16-fixed.3.4.22"
 }

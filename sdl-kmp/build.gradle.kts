@@ -559,6 +559,18 @@ tasks.register<Exec>("buildWasmSdl") {
     commandLine(cmakeExecutable, "--build", ".", "--config", "Release")
 }
 
+// Fingerprint the pinned SDL commit. The task inputs below only cover the
+// shim and the build script, so without this a submodule bump would leave the
+// previously linked sdl_wasm.js/.wasm in place (and publish them as the new
+// SDL release).
+val sdlRevision = providers.provider {
+    ProcessBuilder("git", "-C", sdlDir.absolutePath, "rev-parse", "HEAD")
+        .redirectErrorStream(true)
+        .start()
+        .inputStream.bufferedReader()
+        .use { it.readText().trim() }
+}
+
 tasks.register<Exec>("linkWasmSdl") {
     onlyIf { wasmEmsdk.isNotEmpty() }
     dependsOn("buildWasmSdl")
@@ -586,6 +598,7 @@ tasks.register<Exec>("linkWasmSdl") {
     }
     inputs.file(wasmSdlDir.resolve("sdl_wasm_shim.c"))
     inputs.file(wasmSdlDir.resolve("CMakeLists.txt"))
+    inputs.property("sdlRevision", sdlRevision)
     outputs.file(File(wasmSdlOutput, "sdl_wasm.js"))
     outputs.file(File(wasmSdlOutput, "sdl_wasm.wasm"))
 }
@@ -597,7 +610,7 @@ tasks.register<Exec>("linkWasmSdl") {
 // "@enaium/sdl-kmp"` before running the Kotlin/Wasm module, so no asset
 // extraction step is involved.
 //
-// The package version is the project version (1.0.15-fixed.3.4.22): the
+// The package version is the project version (1.0.16-fixed.3.4.22): the
 // wrapper's own version plus `-fixed.<pinned SDL release>`. That string is
 // valid semver, so Maven and npm share one version.
 
@@ -671,7 +684,7 @@ tasks.register<Exec>("publishWasmNpm") {
             "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n",
         )
     }
-    // The version (1.0.15-fixed.3.4.22) is a semver prerelease, so npm
+    // The version (1.0.16-fixed.3.4.22) is a semver prerelease, so npm
     // requires an explicit tag; `latest` keeps `npm i @enaium/sdl-kmp` working.
     commandLine("npm", "publish", "--access", "public", "--tag", "latest")
 }
