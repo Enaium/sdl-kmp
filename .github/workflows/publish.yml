@@ -25,10 +25,11 @@ name: Publish
 #                    Android/JVM target that depends on sdl-kmp-android-jvm)
 #                    + the android-jvm AAR (org.libsdl.app.SDLActivity and
 #                    the per-ABI libsdl_jni.so, built with the NDK)
-#   ubuntu-latest -> :sdl-kmp wasmJs klib + the @enaium/sdl-kmp npm
-#                    package (Emscripten-compiled SDL3 module sdl_wasm.js/.wasm
-#                    + sdl_kmp_glue.js; the wasmJs target has no cinterop, so
-#                    the module cannot ride inside the klib)
+#   ubuntu-latest -> :sdl-kmp wasmJs klib (the Emscripten-compiled SDL3
+#                    module sdl_wasm.js/.wasm and the glue are shipped
+#                    separately as the @enaium/sdl-kmp npm package; the wasmJs
+#                    target has no cinterop, so they cannot ride inside the
+#                    klib)
 #
 # The kotlinMultiplatform metadata module (published from macOS) redirects to
 # the per-target klib modules, so all of them must be published before
@@ -43,8 +44,6 @@ name: Publish
 #   SIGNING_KEY              base64-encoded PGP secret key ring (.gpg, binary)
 #   SIGNING_KEY_ID           8-hex-digit key id (without the 0x prefix)
 #   SIGNING_PASSWORD         Passphrase of the signing key
-#   NPM_PUBLISH_KEY          npm token, written to ~/.gradle/gradle.properties
-#                            as npm.publish.key before the npm publish step
 
 jobs:
   publish-macos:
@@ -211,8 +210,8 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
 
-  publish-wasm-npm:
-    name: Publish wasmJs klib + npm package
+  publish-wasm:
+    name: Publish wasmJs klib
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -258,18 +257,6 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
 
-      - name: Publish the @enaium/sdl-kmp npm package
-        run: |
-          version=$(grep -oE 'version = "[^"]+"' build.gradle.kts | head -1 | cut -d'"' -f2)
-          if npm view "@enaium/sdl-kmp@$version" version >/dev/null 2>&1; then
-            echo "@enaium/sdl-kmp@$version is already on the registry; skipping"
-            exit 0
-          fi
-          install -d "$HOME/.gradle"
-          printf 'npm.publish.key=%s\n' "$NPM_PUBLISH_KEY" >> "$HOME/.gradle/gradle.properties"
-          ./gradlew --no-daemon --stacktrace -Pwasm.emsdk="$HOME/emsdk" :sdl-kmp:publishWasmNpm
-        env:
-          NPM_PUBLISH_KEY: ${{ secrets.NPM_PUBLISH_KEY }}
 
   publish-windows:
     name: Publish Windows (windows-x86_64 JNI artifact)
