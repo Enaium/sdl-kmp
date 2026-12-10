@@ -32,6 +32,8 @@
  *    __isoc23_fscanf/vfscanf/sscanf/vsscanf: glibc 2.38+ compiles calls to
  *    the C23 semantics variants when _GNU_SOURCE is defined (which SDL
  *    defines in SDL_internal.h).
+ *  - sem_clockwait: added to glibc in 2.30; SDL's pthread semaphores use it
+ *    when the build host provides it (SDL 3.4.22+).
  *
  * These definitions are only pulled from the archive if referenced, so they
  * are harmless on systems where the real symbols exist.
@@ -39,6 +41,7 @@
 
 #define _GNU_SOURCE 1
 #include <errno.h>
+#include <semaphore.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -46,8 +49,41 @@
 #include <string.h>
 #include <spawn.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 #include <wchar.h>
+
+/*
+ * sem_clockwait (glibc 2.30+): wait on a semaphore until an absolute time on
+ * an arbitrary clock. The Kotlin/Native sysroot only has CLOCK_REALTIME-based
+ * sem_timedwait, so convert the monotonic deadline to the realtime clock and
+ * delegate. Only pulled from the archive when SDL references it.
+ */
+int sem_clockwait(sem_t *sem, clockid_t clock_id, const struct timespec *abstime)
+{
+    if (clock_id == CLOCK_REALTIME) {
+        return sem_timedwait(sem, abstime);
+    }
+
+    struct timespec now_clock, now_real;
+    if (clock_gettime(clock_id, &now_clock) != 0 || clock_gettime(CLOCK_REALTIME, &now_real) != 0) {
+        return -1;
+    }
+
+    struct timespec deadline;
+    deadline.tv_sec = now_real.tv_sec + (abstime->tv_sec - now_clock.tv_sec);
+    deadline.tv_nsec = now_real.tv_nsec + (abstime->tv_nsec - now_clock.tv_nsec);
+    while (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_nsec -= 1000000000L;
+        deadline.tv_sec++;
+    }
+    while (deadline.tv_nsec < 0) {
+        deadline.tv_nsec += 1000000000L;
+        deadline.tv_sec--;
+    }
+
+    return sem_timedwait(sem, &deadline);
+}
 
 /*
  * The __isoc23_* functions are glibc 2.38+ C23-semantics versions of strtol
