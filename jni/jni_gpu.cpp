@@ -763,7 +763,7 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToBuffer)(JNIEnv *env, jclass, jlong 
     SDL_GPUDevice *dev = reinterpret_cast<SDL_GPUDevice *>(device);
     SDL_GPUTransferBufferCreateInfo info{};
     info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    info.size = static_cast<Uint32>(len);
+    info.size = static_cast<Uint32>(len < 4 ? 4 : len);
     SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(dev, &info);
     if (transfer == nullptr) return JNI_FALSE;
 
@@ -807,7 +807,7 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToTexture)(JNIEnv *env, jclass, jlong
     SDL_GPUDevice *dev = reinterpret_cast<SDL_GPUDevice *>(device);
     SDL_GPUTransferBufferCreateInfo info{};
     info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    info.size = static_cast<Uint32>(len);
+    info.size = static_cast<Uint32>(len < 4 ? 4 : len);
     SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(dev, &info);
     if (transfer == nullptr) return JNI_FALSE;
 
@@ -854,23 +854,29 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToBufferInCmd)(JNIEnv *env, jclass, j
                                                           jbyteArray data, jint offset) {
     jsize len = env->GetArrayLength(data);
     if (len <= 0) return JNI_TRUE;
-    std::vector<jbyte> bufferData(static_cast<size_t>(len));
-    env->GetByteArrayRegion(data, 0, len, bufferData.data());
+    // Pin instead of copying: a 10k-quad frame uploads ~1.4 MB per frame.
+    jbyte *bufferData = static_cast<jbyte *>(env->GetPrimitiveArrayCritical(data, nullptr));
+    if (bufferData == nullptr) return JNI_FALSE;
 
     SDL_GPUCommandBuffer *cmd = reinterpret_cast<SDL_GPUCommandBuffer *>(commandBuffer);
     SDL_GPUDevice *dev = reinterpret_cast<SDL_GPUDevice *>(device);
     SDL_GPUTransferBufferCreateInfo info{};
     info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    info.size = static_cast<Uint32>(len);
+    info.size = static_cast<Uint32>(len < 4 ? 4 : len);
     SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer(dev, &info);
-    if (transfer == nullptr) return JNI_FALSE;
+    if (transfer == nullptr) {
+        env->ReleasePrimitiveArrayCritical(data, bufferData, JNI_ABORT);
+        return JNI_FALSE;
+    }
 
     void *mapped = SDL_MapGPUTransferBuffer(dev, transfer, false);
     if (mapped == nullptr) {
         SDL_ReleaseGPUTransferBuffer(dev, transfer);
+        env->ReleasePrimitiveArrayCritical(data, bufferData, JNI_ABORT);
         return JNI_FALSE;
     }
-    SDL_memcpy(mapped, bufferData.data(), static_cast<size_t>(len));
+    SDL_memcpy(mapped, bufferData, static_cast<size_t>(len));
+    env->ReleasePrimitiveArrayCritical(data, bufferData, JNI_ABORT);
     SDL_UnmapGPUTransferBuffer(dev, transfer);
 
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);

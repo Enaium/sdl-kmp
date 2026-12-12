@@ -186,13 +186,13 @@ private class WasmIOStream(handle: Int) : SDLIOStream {
     override fun write(data: ByteArray): Int =
         sdl_kmp_IOWrite(stream, data.toInt8Array(), data.size).toInt()
 
-    override fun seek(offset: Int, whence: Int): Int = sdl_kmp_IOSeek(stream, offset.toDouble(), whence).toInt()
+    override fun seek(offset: Int, whence: Int): Int = sdl_kmp_IOSeek(stream, offset, whence)
 
-    override fun tell(): Int = sdl_kmp_IOTell(stream).toInt()
+    override fun tell(): Int = sdl_kmp_IOTell(stream)
 
-    override fun size(): Int = sdl_kmp_IOStreamSize(stream).toInt()
+    override fun size(): Int = sdl_kmp_IOStreamSize(stream)
 
-    override fun flush(): Boolean = sdl_kmp_IOFlush(stream) == 0
+    override fun flush(): Boolean = sdl_kmp_IOFlush(stream) != 0
 
     override fun close() {
         if (stream != 0) { sdl_kmp_IOClose(stream); stream = 0 }
@@ -246,10 +246,10 @@ actual object SDLProperties {
     actual fun create(): ULong = sdl_kmp_CreateProperties().toUInt().toULong()
 
     actual fun setProperty(props: ULong, name: String, value: Long): Boolean =
-        sdl_kmp_SetProperty(props.toInt(), name, value.toDouble()) == 0
+        sdl_kmp_SetProperty(props.toInt(), name, value.toDouble()) != 0
 
     actual fun setStringProperty(props: ULong, name: String, value: String?): Boolean =
-        sdl_kmp_SetStringProperty(props.toInt(), name, value) == 0
+        sdl_kmp_SetStringProperty(props.toInt(), name, value) != 0
 
     actual fun getProperty(props: ULong, name: String, defaultValue: Long): Long =
         sdl_kmp_GetProperty(props.toInt(), name, defaultValue.toDouble()).toLong()
@@ -264,7 +264,7 @@ actual object SDLProperties {
         sdl_kmp_DeleteProperty(props.toInt(), name) != 0
 
     actual fun copy(src: ULong, dst: ULong): Boolean =
-        sdl_kmp_CopyProperties(src.toInt(), dst.toInt()) == 0
+        sdl_kmp_CopyProperties(src.toInt(), dst.toInt()) != 0
 
     actual val globalProperties: ULong get() = sdl_kmp_GetGlobalProperties().toUInt().toULong()
 
@@ -283,14 +283,14 @@ actual object SDLProcesses {
 // Camera
 // =========================================================================
 
-private class WasmCamera(handle: Int) : SDLCamera {
+private class WasmCamera(handle: Int, private val deviceId: Int) : SDLCamera {
     private var camera: Int = handle
 
     override var ptr: Long
         get() = if (camera == 0) 0L else camera.toLong()
         set(value) { camera = value.toInt() }
 
-    override val id: Int get() = camera
+    override val id: Int get() = deviceId
 
     override val format: SDLCameraSpec?
         get() {
@@ -338,13 +338,16 @@ actual object SDLCameras {
     }
 
     actual fun open(deviceId: Int, spec: SDLCameraSpec?): SDLCamera {
-        val camera = if (spec == null) {
-            sdl_kmp_OpenCamera(deviceId, 0, 0, 0, 0)
-        } else {
-            sdl_kmp_OpenCamera(deviceId, spec.format, spec.width, spec.height, spec.framerate)
-        }
+        val camera = sdl_kmp_OpenCamera(
+            deviceId,
+            spec != null,
+            spec?.format ?: 0,
+            spec?.width ?: 0,
+            spec?.height ?: 0,
+            spec?.framerate ?: 0,
+        )
         check(camera != 0) { "SDL_OpenCamera failed: ${SDL.error()}" }
-        return WasmCamera(camera)
+        return WasmCamera(camera, deviceId)
     }
 }
 
@@ -352,14 +355,14 @@ actual object SDLCameras {
 // Sensors
 // =========================================================================
 
-private class WasmSensor(handle: Int) : SDLSensor {
+private class WasmSensor(handle: Int, private val deviceId: Int) : SDLSensor {
     private var sensor: Int = handle
 
     override var ptr: Long
         get() = if (sensor == 0) 0L else sensor.toLong()
         set(value) { sensor = value.toInt() }
 
-    override val id: Int get() = sensor
+    override val id: Int get() = deviceId
     override val name: String? get() = sdl_kmp_GetSensorName(sensor)
     override val type: Int get() = sdl_kmp_GetSensorType(sensor)
 
@@ -388,7 +391,7 @@ actual object SDLSensors {
     actual fun open(deviceId: Int): SDLSensor {
         val sensor = sdl_kmp_OpenSensor(deviceId)
         check(sensor != 0) { "SDL_OpenSensor failed: ${SDL.error()}" }
-        return WasmSensor(sensor)
+        return WasmSensor(sensor, deviceId)
     }
 }
 

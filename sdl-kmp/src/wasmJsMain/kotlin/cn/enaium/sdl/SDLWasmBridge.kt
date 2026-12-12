@@ -516,9 +516,9 @@ internal external fun sdl_kmp_IOFromMem(data: Int8Array, size: Int): Int
 internal external fun sdl_kmp_IOFromConstMem(data: Int8Array, size: Int): Int
 internal external fun sdl_kmp_IORead(io: Int, out: Int8Array): Int
 internal external fun sdl_kmp_IOWrite(io: Int, data: Int8Array, size: Int): Int
-internal external fun sdl_kmp_IOSeek(io: Int, offset: Double, whence: Int): Double
-internal external fun sdl_kmp_IOTell(io: Int): Double
-internal external fun sdl_kmp_IOStreamSize(io: Int): Double
+internal external fun sdl_kmp_IOSeek(io: Int, offset: Int, whence: Int): Int
+internal external fun sdl_kmp_IOTell(io: Int): Int
+internal external fun sdl_kmp_IOStreamSize(io: Int): Int
 internal external fun sdl_kmp_IOFlush(io: Int): Int
 internal external fun sdl_kmp_IOClose(io: Int)
 internal external fun sdl_kmp_LoadFileToMem(path: String): Int
@@ -551,7 +551,10 @@ internal external fun sdl_kmp_GetCameraDeviceName(id: Int): String?
 internal external fun sdl_kmp_GetCameraDevicePosition(id: Int): Int
 internal external fun sdl_kmp_RefreshCameraFormats(id: Int): Int
 internal external fun sdl_kmp_GetCameraFormatSpec(index: Int)
-internal external fun sdl_kmp_OpenCamera(id: Int, format: Int, width: Int, height: Int, rate: Int): Int
+internal external fun sdl_kmp_OpenCamera(id: Int, hasSpec: Boolean, format: Int, width: Int, height: Int, rate: Int): Int
+internal external fun sdl_kmp_GetCameraID(camera: Int): Int
+internal external fun sdl_kmp_GetSensorID(sensor: Int): Int
+internal external fun sdl_kmp_IsAudioDevicePlayback(device: Int): Int
 internal external fun sdl_kmp_GetCameraFormat(camera: Int)
 internal external fun sdl_kmp_GetCameraPermissionState(camera: Int): Int
 internal external fun sdl_kmp_GetCameraSupportsFormat(camera: Int, format: Int, width: Int, height: Int, rate: Int): Int

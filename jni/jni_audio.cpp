@@ -96,12 +96,16 @@ SDLJNI_FUNC(void) SDLJNI_NAME(pauseAudioDevice)(JNIEnv *, jclass, jint deviceId)
 
 SDLJNI_FUNC(void) SDLJNI_NAME(resumeAudioDevice)(JNIEnv *, jclass, jint deviceId) {
     if (SDL_AudioDevicePaused(deviceId)) {
-        SDL_PauseAudioDevice(deviceId);
+        SDL_ResumeAudioDevice(deviceId);
     }
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(audioDevicePaused)(JNIEnv *, jclass, jint deviceId) {
     return SDL_AudioDevicePaused(deviceId) ? JNI_TRUE : JNI_FALSE;
+}
+
+SDLJNI_FUNC(jboolean) SDLJNI_NAME(audioDevicePlayback)(JNIEnv *, jclass, jint deviceId) {
+    return SDL_IsAudioDevicePlayback(deviceId) ? JNI_TRUE : JNI_FALSE;
 }
 
 // outSpec is an int[3] out-param: [format, channels, freq].

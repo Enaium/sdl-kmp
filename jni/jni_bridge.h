@@ -89,6 +89,14 @@ inline jfloatArray sdl_kmp_jni_new_float_array(JNIEnv *env, const std::vector<jf
     return arr;
 }
 
+inline jdoubleArray sdl_kmp_jni_new_double_array(JNIEnv *env, const std::vector<jdouble> &values) {
+    jdoubleArray arr = env->NewDoubleArray(static_cast<jsize>(values.size()));
+    if (arr && !values.empty()) {
+        env->SetDoubleArrayRegion(arr, 0, static_cast<jsize>(values.size()), values.data());
+    }
+    return arr;
+}
+
 inline jbyteArray sdl_kmp_jni_new_byte_array(JNIEnv *env, const void *data, jsize len) {
     jbyteArray arr = env->NewByteArray(len);
     if (arr && data && len > 0) {

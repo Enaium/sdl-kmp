@@ -353,6 +353,45 @@ private class WasmRenderer(handle: Int) : SDLRenderer {
         ) != 0
     }
 
+    override fun renderGeometryRaw(
+        texture: SDLTexture?,
+        xy: FloatArray,
+        colors: FloatArray,
+        texCoords: FloatArray,
+        indices: IntArray?,
+    ): Boolean {
+        val t = (texture as? WasmTexture)?.texture ?: 0
+        val vertexCount = xy.size / 2
+        if (vertexCount <= 0) return true
+        val verts = FloatArray(vertexCount * 8)
+        val hasColor = colors.size >= vertexCount * 4
+        val hasUv = texCoords.size >= vertexCount * 2
+        for (i in 0 until vertexCount) {
+            verts[i * 8] = xy[i * 2]
+            verts[i * 8 + 1] = xy[i * 2 + 1]
+            if (hasColor) {
+                verts[i * 8 + 2] = colors[i * 4]
+                verts[i * 8 + 3] = colors[i * 4 + 1]
+                verts[i * 8 + 4] = colors[i * 4 + 2]
+                verts[i * 8 + 5] = colors[i * 4 + 3]
+            } else {
+                verts[i * 8 + 2] = 1f
+                verts[i * 8 + 3] = 1f
+                verts[i * 8 + 4] = 1f
+                verts[i * 8 + 5] = 1f
+            }
+            if (hasUv) {
+                verts[i * 8 + 6] = texCoords[i * 2]
+                verts[i * 8 + 7] = texCoords[i * 2 + 1]
+            }
+        }
+        return sdl_kmp_RenderGeometry(
+            renderer, t,
+            verts.toFloat32Array(), vertexCount,
+            indices?.toInt32Array(), indices?.size ?: 0,
+        ) != 0
+    }
+
     override fun renderReadPixels(rect: SDLRect?): SDLSurface? {
         val s = if (rect == null) {
             sdl_kmp_RenderReadPixels(renderer, 0, 0, 0, 0, 0)
@@ -385,6 +424,8 @@ private class WasmRenderer(handle: Int) : SDLRenderer {
 
 private class WasmTexture(handle: Int, private val renderer: WasmRenderer) : SDLTexture {
     internal var texture: Int = handle
+    private var lockedPixels: ByteArray? = null
+    private var lockedPtr: Int = 0
 
     override var ptr: Long
         get() = if (texture == 0) 0L else texture.toLong()
@@ -438,10 +479,21 @@ private class WasmTexture(handle: Int, private val renderer: WasmRenderer) : SDL
             val arr = sdlKmpHeapBytes(ptr, size.coerceAtLeast(0)).toByteArray()
             for (i in bytes.indices) bytes[i] = arr[i]
         }
+        lockedPixels = bytes
+        lockedPtr = ptr
         return SDLTextureLock(bytes, pitch)
     }
 
-    override fun unlock() = sdl_kmp_UnlockTexture(texture)
+    override fun unlock() {
+        val bytes = lockedPixels
+        val ptr = lockedPtr
+        lockedPixels = null
+        lockedPtr = 0
+        if (bytes != null && ptr != 0) {
+            sdlKmpSetHeapBytes(ptr, bytes.toInt8Array())
+        }
+        sdl_kmp_UnlockTexture(texture)
+    }
 
     override fun close() {
         if (texture != 0) {
@@ -822,7 +874,8 @@ private fun decodeEvent(type: Int): SDLEvent {
             timestamp = eventTimestamp(), deviceId = sdl_kmp_EventDeviceID(), type = type,
         )
 
-        in SDLEventType.TOUCH_FIRST until SDLEventType.DROP_FIRST -> SDLEvent.TouchFinger(
+        SDLEventType.FINGER_DOWN, SDLEventType.FINGER_UP, SDLEventType.FINGER_MOTION ->
+            SDLEvent.TouchFinger(
             timestamp = eventTimestamp(),
             touchId = combine64(sdl_kmp_EventTouchIDLo(), sdl_kmp_EventTouchIDHi()),
             fingerId = combine64(sdl_kmp_EventFingerIDLo(), sdl_kmp_EventFingerIDHi()),
@@ -989,7 +1042,14 @@ actual object SDL {
         return WasmDisplay(index)
     }
 
-    actual fun getPrimaryDisplay(): SDLDisplay = WasmDisplay(0)
+    actual fun getPrimaryDisplay(): SDLDisplay {
+        val primary = sdl_kmp_GetPrimaryDisplay()
+        val count = sdl_kmp_RefreshDisplays()
+        for (i in 0 until count) {
+            if (sdl_kmp_GetDisplayID(i) == primary) return WasmDisplay(i)
+        }
+        return WasmDisplay(0)
+    }
 
     // ==================== renderer drivers ====================
 
@@ -1051,7 +1111,7 @@ actual object SDL {
     actual fun openAudioDevice(deviceId: Int, spec: SDLAudioSpec): SDLAudioDevice {
         val device = sdl_kmp_OpenAudioDevice(deviceId, spec.format, spec.channels, spec.freq)
         check(device != 0) { "SDL_OpenAudioDevice failed: ${error()}" }
-        return WasmAudioDevice(device, isRecording = deviceId < 0 && deviceId == SDLAudioDeviceID.DEFAULT_RECORDING)
+        return WasmAudioDevice(device, isRecording = sdl_kmp_IsAudioDevicePlayback(device) == 0)
     }
 
     actual fun openAudioDeviceStream(deviceId: Int, spec: SDLAudioSpec): SDLAudioStream {
@@ -1122,9 +1182,10 @@ actual object SDL {
     private var watchNextId = 0L
 
     actual fun addEventWatch(filter: (SDLEventRaw) -> Boolean): Boolean {
-        val id = watchNextId++
-        eventWatches[id] = filter
-        return true
+        // SDL_AddEventWatch needs a C callback trampoline, which the Emscripten
+        // module cannot route back into Kotlin; report it as unsupported
+        // instead of silently pretending the filter is installed.
+        return false
     }
 
     actual fun removeEventWatch(filter: (SDLEventRaw) -> Boolean) {

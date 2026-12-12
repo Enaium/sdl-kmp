@@ -624,7 +624,7 @@ export async function initSdlKmp(options = {}) {
     globalThis.sdl_kmp_GetGamepadName = (g) => readCString(Module._sdl_kmp_GetGamepadName(g));
     setRet('sdl_kmp_GetGamepadVendor');
     setRet('sdl_kmp_GetGamepadProduct');
-    globalThis.sdl_kmp_GetGamepadSerial = (g) => { const p = Module._sdl_kmp_GetGamepadSerial(g); const r = readCString(p); Module._sdl_kmp_Free(p); return r; };
+    globalThis.sdl_kmp_GetGamepadSerial = (g) => readCString(Module._sdl_kmp_GetGamepadSerial(g));
     setRet('sdl_kmp_GamepadConnected');
     setRet('sdl_kmp_GetGamepadPlayerIndex');
     setRet('sdl_kmp_GetGamepadFirmwareVersion');
@@ -651,9 +651,9 @@ export async function initSdlKmp(options = {}) {
     /* ------------------------------------------------------------------
      * Filesystem / misc
      * ------------------------------------------------------------------ */
-    globalThis.sdl_kmp_GetBasePath = () => { const p = Module._sdl_kmp_GetBasePath(); const r = readCString(p); Module._sdl_kmp_Free(p); return r; };
+    globalThis.sdl_kmp_GetBasePath = () => readCString(Module._sdl_kmp_GetBasePath());
     globalThis.sdl_kmp_GetPrefPath = (o, a) => { const p = allocStr(o), q = allocStr(a); const rp = Module._sdl_kmp_GetPrefPath(p, q); freeStr(p); freeStr(q); const r = readCString(rp); Module._sdl_kmp_Free(rp); return r; };
-    globalThis.sdl_kmp_GetUserFolder = (f) => { const p = Module._sdl_kmp_GetUserFolder(f); const r = readCString(p); Module._sdl_kmp_Free(p); return r; };
+    globalThis.sdl_kmp_GetUserFolder = (f) => readCString(Module._sdl_kmp_GetUserFolder(f));
     globalThis.sdl_kmp_CreateDirectory = (p) => { const c = allocStr(p); const r = Module._sdl_kmp_CreateDirectory(c); freeStr(c); return r; };
     globalThis.sdl_kmp_RemovePath = (p) => { const c = allocStr(p); const r = Module._sdl_kmp_RemovePath(c); freeStr(c); return r; };
     globalThis.sdl_kmp_RenamePath = (a, b) => { const p = allocStr(a), q = allocStr(b); const r = Module._sdl_kmp_RenamePath(p, q); freeStr(p); freeStr(q); return r; };
@@ -725,14 +725,16 @@ export async function initSdlKmp(options = {}) {
     globalThis.sdl_kmp_IOFromMem = (data, size) => {
         const b = malloc(size || 1);
         if (data) Module.HEAPU8.set(data, b);
-        const r = Module._sdl_kmp_IOFromMem(b, size);
+        // SDL takes ownership of b and frees it when the stream is closed.
+        const r = Module._sdl_kmp_IOAdoptMem(b, size, 0);
+        if (!r) free(b);
         return r;
     };
     globalThis.sdl_kmp_IOFromConstMem = (data, size) => {
         const b = malloc(size || 1);
         if (data) Module.HEAPU8.set(data, b);
-        const r = Module._sdl_kmp_IOFromConstMem(b, size);
-        free(b);
+        const r = Module._sdl_kmp_IOAdoptMem(b, size, 1);
+        if (!r) free(b);
         return r;
     };
     globalThis.sdl_kmp_IORead = (io, out) => {
@@ -763,9 +765,9 @@ export async function initSdlKmp(options = {}) {
      * Properties
      * ------------------------------------------------------------------ */
     setRet('sdl_kmp_CreateProperties');
-    setRet('sdl_kmp_SetProperty');
+    globalThis.sdl_kmp_SetProperty = (p, n, v) => { const a = allocStr(n); const r = Module._sdl_kmp_SetProperty(p, a, BigInt(v)); freeStr(a); return r; };
     globalThis.sdl_kmp_SetStringProperty = (p, n, v) => { const a = allocStr(n), b = v === null ? 0 : allocStr(v); const r = Module._sdl_kmp_SetStringProperty(p, a, b); freeStr(a); freeStr(b); return r; };
-    setRet('sdl_kmp_GetProperty');
+    globalThis.sdl_kmp_GetProperty = (p, n, d) => { const a = allocStr(n); const r = Number(Module._sdl_kmp_GetProperty(p, a, BigInt(d))); freeStr(a); return r; };
     globalThis.sdl_kmp_GetStringProperty = (p, n) => { const a = allocStr(n); const r = readCString(Module._sdl_kmp_GetStringProperty(p, a)); freeStr(a); return r; };
     globalThis.sdl_kmp_HasProperty = (p, n) => { const a = allocStr(n); const r = Module._sdl_kmp_HasProperty(p, a); freeStr(a); return r; };
     globalThis.sdl_kmp_DeleteProperty = (p, n) => { const a = allocStr(n); const r = Module._sdl_kmp_DeleteProperty(p, a); freeStr(a); return r; };
@@ -778,7 +780,7 @@ export async function initSdlKmp(options = {}) {
      * ------------------------------------------------------------------ */
     setRet('sdl_kmp_RefreshCameras');
     setRet('sdl_kmp_GetCameraDevice');
-    globalThis.sdl_kmp_GetCameraDeviceName = (id) => { const p = Module._sdl_kmp_GetCameraDeviceName(id); const r = readCString(p); Module._sdl_kmp_Free(p); return r; };
+    globalThis.sdl_kmp_GetCameraDeviceName = (id) => readCString(Module._sdl_kmp_GetCameraDeviceName(id));
     setRet('sdl_kmp_GetCameraDevicePosition');
     setRet('sdl_kmp_RefreshCameraFormats');
     globalThis.sdl_kmp_GetCameraFormatSpec = (i) => {
@@ -803,7 +805,7 @@ export async function initSdlKmp(options = {}) {
     setRet('sdl_kmp_CloseCamera');
     setRet('sdl_kmp_RefreshSensors');
     setRet('sdl_kmp_GetSensorDevice');
-    globalThis.sdl_kmp_GetSensorDeviceName = (id) => { const p = Module._sdl_kmp_GetSensorDeviceName(id); const r = readCString(p); Module._sdl_kmp_Free(p); return r; };
+    globalThis.sdl_kmp_GetSensorDeviceName = (id) => readCString(Module._sdl_kmp_GetSensorDeviceName(id));
     setRet('sdl_kmp_GetSensorDeviceType');
     setRet('sdl_kmp_OpenSensor');
     setRet('sdl_kmp_CloseSensor');

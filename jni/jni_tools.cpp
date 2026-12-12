@@ -286,10 +286,10 @@ SDLJNI_FUNC(jintArray) SDLJNI_NAME(getCameraSupportedFormats)(JNIEnv *env, jclas
     return sdl_kmp_jni_new_int_array(env, out);
 }
 
-// framerate == 0 opens with a NULL spec (device default).
-SDLJNI_FUNC(jlong) SDLJNI_NAME(openCamera)(JNIEnv *, jclass, jint deviceId, jint format, jint width,
-                                           jint height, jint framerate) {
-    if (framerate <= 0) {
+// hasSpec == false opens with a NULL spec (device default).
+SDLJNI_FUNC(jlong) SDLJNI_NAME(openCamera)(JNIEnv *, jclass, jint deviceId, jboolean hasSpec,
+                                           jint format, jint width, jint height, jint framerate) {
+    if (hasSpec != JNI_TRUE) {
         return reinterpret_cast<jlong>(SDL_OpenCamera(deviceId, nullptr));
     }
     SDL_CameraSpec spec{};
@@ -297,7 +297,7 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(openCamera)(JNIEnv *, jclass, jint deviceId, jint
     spec.width = width;
     spec.height = height;
     spec.framerate_numerator = framerate;
-    spec.framerate_denominator = 1;
+    spec.framerate_denominator = framerate > 0 ? 1 : 0;
     return reinterpret_cast<jlong>(SDL_OpenCamera(deviceId, &spec));
 }
 

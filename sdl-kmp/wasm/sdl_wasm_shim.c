@@ -210,14 +210,14 @@ int sdl_kmp_GetPrimaryDisplay(void) { return (int)SDL_GetPrimaryDisplay(); }
 void sdl_kmp_GetDisplayBounds2(int index, int *x, int *y, int *w, int *h)
 {
     SDL_Rect r;
-    if (index < 0 || index >= g_display_count || SDL_GetDisplayBounds(g_displays[index], &r)) { *x = *y = *w = *h = 0; return; }
+    if (index < 0 || index >= g_display_count || !SDL_GetDisplayBounds(g_displays[index], &r)) { *x = *y = *w = *h = 0; return; }
     *x = r.x; *y = r.y; *w = r.w; *h = r.h;
 }
 
 void sdl_kmp_GetDisplayUsableBounds(int index, int *x, int *y, int *w, int *h)
 {
     SDL_Rect r;
-    if (index < 0 || index >= g_display_count || SDL_GetDisplayUsableBounds(g_displays[index], &r)) { *x = *y = *w = *h = 0; return; }
+    if (index < 0 || index >= g_display_count || !SDL_GetDisplayUsableBounds(g_displays[index], &r)) { *x = *y = *w = *h = 0; return; }
     *x = r.x; *y = r.y; *w = r.w; *h = r.h;
 }
 
@@ -256,7 +256,7 @@ void sdl_kmp_DestroyRenderer(int renderer) { SDL_DestroyRenderer((SDL_Renderer *
 void sdl_kmp_GetRenderDrawColor(int renderer, int *r, int *g, int *b, int *a)
 {
     Uint8 cr, cg, cb, ca;
-    if (SDL_GetRenderDrawColor((SDL_Renderer *)(intptr_t)renderer, &cr, &cg, &cb, &ca)) { *r = *g = *b = *a = 0; return; }
+    if (!SDL_GetRenderDrawColor((SDL_Renderer *)(intptr_t)renderer, &cr, &cg, &cb, &ca)) { *r = *g = *b = *a = 0; return; }
     *r = cr; *g = cg; *b = cb; *a = ca;
 }
 int sdl_kmp_SetRenderDrawColor(int renderer, int r, int g, int b, int a)
@@ -305,7 +305,7 @@ int sdl_kmp_GetRenderDrawBlendMode(int renderer)
 }
 int sdl_kmp_SetRenderDrawBlendMode(int renderer, int mode) { return SDL_SetRenderDrawBlendMode((SDL_Renderer *)(intptr_t)renderer, (SDL_BlendMode)mode); }
 
-int sdl_kmp_GetRenderVSync(int renderer) { int v; if (SDL_GetRenderVSync((SDL_Renderer *)(intptr_t)renderer, &v)) return 0; return v; }
+int sdl_kmp_GetRenderVSync(int renderer) { int v = 0; if (!SDL_GetRenderVSync((SDL_Renderer *)(intptr_t)renderer, &v)) return 0; return v; }
 int sdl_kmp_SetRenderVSync(int renderer, int vsync) { return SDL_SetRenderVSync((SDL_Renderer *)(intptr_t)renderer, vsync); }
 
 int sdl_kmp_GetRenderTarget(int renderer) { return (int)(intptr_t)SDL_GetRenderTarget((SDL_Renderer *)(intptr_t)renderer); }
@@ -423,7 +423,7 @@ void sdl_kmp_GetTextureSize(int texture, float *w, float *h) { SDL_GetTextureSiz
 void sdl_kmp_GetTextureColorMod(int texture, int *r, int *g, int *b)
 {
     Uint8 cr, cg, cb;
-    if (SDL_GetTextureColorMod((SDL_Texture *)(intptr_t)texture, &cr, &cg, &cb)) { *r = *g = *b = 255; return; }
+    if (!SDL_GetTextureColorMod((SDL_Texture *)(intptr_t)texture, &cr, &cg, &cb)) { *r = *g = *b = 255; return; }
     *r = cr; *g = cg; *b = cb;
 }
 int sdl_kmp_SetTextureColorMod(int texture, int r, int g, int b)
@@ -462,7 +462,7 @@ int sdl_kmp_LockTexture(int texture, int has_rect, int x, int y, int w, int h)
     SDL_Rect r = { x, y, w, h };
     void *pixels = NULL;
     int pitch = 0;
-    if (SDL_LockTexture((SDL_Texture *)(intptr_t)texture, has_rect ? &r : NULL, &pixels, &pitch)) return 0;
+    if (!SDL_LockTexture((SDL_Texture *)(intptr_t)texture, has_rect ? &r : NULL, &pixels, &pitch)) return 0;
     g_locked_pixels = pixels;
     return pitch;
 }
@@ -675,7 +675,7 @@ const char *sdl_kmp_GetAudioDeviceName(int device) { return SDL_GetAudioDeviceNa
 int sdl_kmp_GetAudioDeviceFormat2(int device, int *format, int *channels, int *freq)
 {
     SDL_AudioSpec spec;
-    if (SDL_GetAudioDeviceFormat((SDL_AudioDeviceID)device, &spec, 0)) return 0;
+    if (!SDL_GetAudioDeviceFormat((SDL_AudioDeviceID)device, &spec, 0)) return 0;
     *format = spec.format; *channels = spec.channels; *freq = spec.freq;
     return 1;
 }
@@ -890,13 +890,13 @@ short sdl_kmp_GetGamepadAxis(int gp, int axis) { return SDL_GetGamepadAxis((SDL_
 int sdl_kmp_GetGamepadTouchpadFinger(int gp, int tp, int finger, int *down, float *x, float *y, float *pressure)
 {
     bool d = false;
-    int rc = SDL_GetGamepadTouchpadFinger((SDL_Gamepad *)(intptr_t)gp, tp, finger, &d, x, y, pressure);
+    bool rc = SDL_GetGamepadTouchpadFinger((SDL_Gamepad *)(intptr_t)gp, tp, finger, &d, x, y, pressure);
     *down = d;
-    return rc == 0;
+    return rc ? 1 : 0;
 }
 int sdl_kmp_GamepadHasSensor(int gp, int type) { return SDL_GamepadHasSensor((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type); }
 int sdl_kmp_GetGamepadSensorData(int gp, int type, float *out, int count)
-{ return SDL_GetGamepadSensorData((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type, out, count) == 0; }
+{ return SDL_GetGamepadSensorData((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type, out, count) ? 1 : 0; }
 float sdl_kmp_GetGamepadSensorDataRate(int gp, int type) { return SDL_GetGamepadSensorDataRate((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type); }
 int sdl_kmp_GamepadRumble(int gp, int low, int high, int duration) { return SDL_RumbleGamepad((SDL_Gamepad *)(intptr_t)gp, (Uint16)low, (Uint16)high, (Uint32)duration); }
 
@@ -938,7 +938,7 @@ int sdl_kmp_ShowMessageBox(int flags, const char *title, const char *msg,
     int selected = -1;
     int rc = SDL_ShowMessageBox(&data, &selected);
     SDL_free(buttons);
-    return rc == 0 ? selected : -1;
+    return rc ? selected : -1;
 }
 
 /* =========================================================================
@@ -999,11 +999,35 @@ int sdl_kmp_CreateThread(const char *name, void *fn, void *data) { return 0; }
 int sdl_kmp_IOFromFile(const char *path, const char *mode) { return (int)(intptr_t)SDL_IOFromFile(path, mode); }
 int sdl_kmp_IOFromMem(void *data, int size) { return (int)(intptr_t)SDL_IOFromMem(data, size); }
 int sdl_kmp_IOFromConstMem(const void *data, int size) { return (int)(intptr_t)SDL_IOFromConstMem(data, size); }
+/* Copies data into an SDL-owned buffer that SDL frees when the stream closes. */
+int sdl_kmp_IOFromOwnedMem(const void *data, int size, int constant)
+{
+    size_t len = (size_t)(size > 0 ? size : 1);
+    void *copy = SDL_malloc(len);
+    if (!copy) return 0;
+    if (size > 0 && data) SDL_memcpy(copy, data, (size_t)size);
+    SDL_IOStream *stream = constant ? SDL_IOFromConstMem(copy, (size_t)size) : SDL_IOFromMem(copy, (size_t)size);
+    if (!stream) { SDL_free(copy); return 0; }
+    SDL_PropertiesID props = SDL_GetIOProperties(stream);
+    if (props) SDL_SetPointerProperty(props, SDL_PROP_IOSTREAM_MEMORY_FREE_FUNC_POINTER, (void *)SDL_free);
+    return (int)(intptr_t)stream;
+}
+int sdl_kmp_IOAdoptMem(void *data, int size, int constant)
+{
+    SDL_IOStream *stream = constant ? SDL_IOFromConstMem(data, (size_t)size) : SDL_IOFromMem(data, (size_t)size);
+    if (!stream) return 0;
+    SDL_PropertiesID props = SDL_GetIOProperties(stream);
+    if (props) SDL_SetPointerProperty(props, SDL_PROP_IOSTREAM_MEMORY_FREE_FUNC_POINTER, (void *)SDL_free);
+    return (int)(intptr_t)stream;
+}
+int sdl_kmp_GetCameraID(int cam) { return (int)SDL_GetCameraID((SDL_Camera *)(intptr_t)cam); }
+int sdl_kmp_GetSensorID(int s) { return (int)SDL_GetSensorID((SDL_Sensor *)(intptr_t)s); }
+int sdl_kmp_IsAudioDevicePlayback(int device) { return SDL_IsAudioDevicePlayback((SDL_AudioDeviceID)device) ? 1 : 0; }
 int sdl_kmp_IORead(int io, void *buf, int size) { return (int)SDL_ReadIO((SDL_IOStream *)(intptr_t)io, buf, (size_t)size); }
 int sdl_kmp_IOWrite(int io, const void *buf, int size) { return (int)SDL_WriteIO((SDL_IOStream *)(intptr_t)io, buf, (size_t)size); }
-long long sdl_kmp_IOSeek(int io, long long offset, int whence) { return (long long)SDL_SeekIO((SDL_IOStream *)(intptr_t)io, offset, (SDL_IOWhence)whence); }
-long long sdl_kmp_IOTell(int io) { return (long long)SDL_TellIO((SDL_IOStream *)(intptr_t)io); }
-long long sdl_kmp_IOStreamSize(int io) { return (long long)SDL_GetIOSize((SDL_IOStream *)(intptr_t)io); }
+int sdl_kmp_IOSeek(int io, int offset, int whence) { return (int)SDL_SeekIO((SDL_IOStream *)(intptr_t)io, (Sint64)offset, (SDL_IOWhence)whence); }
+int sdl_kmp_IOTell(int io) { return (int)SDL_TellIO((SDL_IOStream *)(intptr_t)io); }
+int sdl_kmp_IOStreamSize(int io) { return (int)SDL_GetIOSize((SDL_IOStream *)(intptr_t)io); }
 int sdl_kmp_IOFlush(int io) { return SDL_FlushIO((SDL_IOStream *)(intptr_t)io); }
 void sdl_kmp_IOClose(int io) { SDL_CloseIO((SDL_IOStream *)(intptr_t)io); }
 
@@ -1076,17 +1100,20 @@ void sdl_kmp_GetCameraFormatSpec(int index, int *format, int *w, int *h, int *ra
     *format = s->format; *w = s->width; *h = s->height;
     *rate = s->framerate_denominator > 0 ? s->framerate_numerator / s->framerate_denominator : 0;
 }
-int sdl_kmp_OpenCamera(int id, int format, int w, int h, int rate)
+int sdl_kmp_OpenCamera(int id, int has_spec, int format, int w, int h, int rate)
 {
+    if (!has_spec) {
+        return (int)(intptr_t)SDL_OpenCamera((SDL_CameraID)id, NULL);
+    }
     SDL_CameraSpec spec;
     spec.format = format; spec.width = w; spec.height = h;
-    spec.framerate_numerator = rate; spec.framerate_denominator = 1;
+    spec.framerate_numerator = rate; spec.framerate_denominator = rate > 0 ? 1 : 0;
     return (int)(intptr_t)SDL_OpenCamera((SDL_CameraID)id, &spec);
 }
 int sdl_kmp_GetCameraFormat(int cam, int *format, int *w, int *h, int *rate)
 {
     SDL_CameraSpec spec;
-    if (SDL_GetCameraFormat((SDL_Camera *)(intptr_t)cam, &spec)) return 0;
+    if (!SDL_GetCameraFormat((SDL_Camera *)(intptr_t)cam, &spec)) return 0;
     *format = spec.format; *w = spec.width; *h = spec.height;
     *rate = spec.framerate_denominator > 0 ? spec.framerate_numerator / spec.framerate_denominator : 0;
     return 1;
@@ -1130,7 +1157,7 @@ int sdl_kmp_OpenSensor(int id) { return (int)(intptr_t)SDL_OpenSensor((SDL_Senso
 void sdl_kmp_CloseSensor(int s) { SDL_CloseSensor((SDL_Sensor *)(intptr_t)s); }
 const char *sdl_kmp_GetSensorName(int s) { return SDL_GetSensorName((SDL_Sensor *)(intptr_t)s); }
 int sdl_kmp_GetSensorType(int s) { return SDL_GetSensorType((SDL_Sensor *)(intptr_t)s); }
-int sdl_kmp_GetSensorData(int s, float *out, int count) { return SDL_GetSensorData((SDL_Sensor *)(intptr_t)s, out, count) == 0; }
+int sdl_kmp_GetSensorData(int s, float *out, int count) { return SDL_GetSensorData((SDL_Sensor *)(intptr_t)s, out, count) ? 1 : 0; }
 
 /* Haptics are not available on wasm; expose an empty device list. */
 int sdl_kmp_GetNumHapticDevices(void) { return 0; }
@@ -1148,7 +1175,7 @@ int sdl_kmp_GL_SetAttribute(int attr, int value) { return SDL_GL_SetAttribute((S
 int sdl_kmp_GL_GetAttribute(int attr, int *out)
 {
     int value = 0;
-    if (!SDL_GL_GetAttribute((SDL_GLAttr)attr, &value)) { *out = value; return 1; }
+    if (SDL_GL_GetAttribute((SDL_GLAttr)attr, &value)) { *out = value; return 1; }
     return 0;
 }
 int sdl_kmp_GL_CreateContext(int window_id) { return (int)(intptr_t)SDL_GL_CreateContext(SDL_GetWindowFromID(window_id)); }
@@ -1163,7 +1190,7 @@ int sdl_kmp_GL_SetSwapInterval(int interval) { return SDL_GL_SetSwapInterval(int
 int sdl_kmp_GL_GetSwapInterval(int *out)
 {
     int v = 0;
-    if (!SDL_GL_GetSwapInterval(&v)) { *out = v; return 1; }
+    if (SDL_GL_GetSwapInterval(&v)) { *out = v; return 1; }
     return 0;
 }
 int sdl_kmp_GL_SwapWindow(int window_id) { return SDL_GL_SwapWindow(SDL_GetWindowFromID(window_id)); }

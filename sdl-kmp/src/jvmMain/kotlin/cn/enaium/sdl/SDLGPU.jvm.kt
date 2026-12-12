@@ -31,12 +31,11 @@ package cn.enaium.sdl
  */
 private fun bytesPerPixelOf(format: Int): Int = when (format) {
     SDLGPUTextureFormat.A8_UNORM, SDLGPUTextureFormat.R8_UNORM -> 1
-    SDLGPUTextureFormat.R8G8_UNORM -> 2
+    SDLGPUTextureFormat.R8G8_UNORM, SDLGPUTextureFormat.R16_UNORM,
+    SDLGPUTextureFormat.B5G6R5_UNORM, SDLGPUTextureFormat.B5G5R5A1_UNORM,
+    SDLGPUTextureFormat.B4G4R4A4_UNORM -> 2
     SDLGPUTextureFormat.R8G8B8A8_UNORM, SDLGPUTextureFormat.B8G8R8A8_UNORM,
-    SDLGPUTextureFormat.B4G4R4A4_UNORM, SDLGPUTextureFormat.B5G5R5A1_UNORM,
-    SDLGPUTextureFormat.R10G10B10A2_UNORM -> 4
-    SDLGPUTextureFormat.R16_UNORM -> 2
-    SDLGPUTextureFormat.R16G16_UNORM -> 4
+    SDLGPUTextureFormat.R10G10B10A2_UNORM, SDLGPUTextureFormat.R16G16_UNORM -> 4
     SDLGPUTextureFormat.R16G16B16A16_UNORM -> 8
     else -> 0
 }
@@ -165,8 +164,17 @@ internal class JvmSDLGPUFence internal constructor(ptr: Long, private val device
     override val signaled: Boolean
         get() = ptrValue.let { it != 0L && Jni.gpuQueryFence(device.check(), it) }
 
-    override fun wait(timeoutMs: Int): Boolean =
-        Jni.gpuWaitForFences(device.check(), longArrayOf(ptrValue))
+    override fun wait(timeoutMs: Int): Boolean {
+        val fence = ptrValue
+        if (fence == 0L) return true
+        if (timeoutMs <= 0) return Jni.gpuWaitForFences(device.check(), longArrayOf(fence))
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            if (Jni.gpuQueryFence(device.check(), fence)) return true
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(1)
+        }
+    }
 
     override fun close() {
         val fence = ptrValue
@@ -480,7 +488,10 @@ internal class JvmSDLGPUDevice internal constructor(ptr: Long) : SDLGPUDevice {
         // Note: the texture is only usable through the command buffer it was
         // acquired on; like the native backend, the buffer is left unsubmitted
         // (submitting it here would present an empty frame).
-        if (result == null) return null
+        if (result == null) {
+            Jni.gpuCancelCommandBuffer(cmd)
+            return null
+        }
         return SDLGPUWindowTexture(
             texture = result[0].takeIf { it != 0L }?.let { JvmSDLGPUTexture(it, this@JvmSDLGPUDevice, 0) },
             srcRect = SDLRect(0, 0, result[1].toInt(), result[2].toInt()),

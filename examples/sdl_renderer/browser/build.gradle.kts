@@ -27,7 +27,7 @@ kotlin {
 // @enaium/sdl-kmp npm package: this module's package.json points the
 // dependency at the package staged by :sdl-kmp:assembleWasmNpm, so the build
 // works without registry access (an app using the published package depends
-// on "^3.4.18" instead of the file: path).
+// on "1.0.17-fixed.3.4.22" instead of the file: path).
 //
 // The wasmJs webpack distribution requires npm, which is not always
 // available, so assemble a self-contained static app directory instead:

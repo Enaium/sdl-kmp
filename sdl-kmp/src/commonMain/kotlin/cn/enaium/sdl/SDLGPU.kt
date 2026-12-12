@@ -99,24 +99,26 @@ object SDLGPUTextureFormat {
 
 /** Texture usage flags (values match SDL3's SDL_GPUTextureUsageFlags). */
 object SDLGPUTextureUsage {
-    const val SAMPLE = 1 shl 0
+    const val SAMPLER = 1 shl 0
     const val COLOR_TARGET = 1 shl 1
     const val DEPTH_STENCIL_TARGET = 1 shl 2
     const val GRAPHICS_STORAGE_READ = 1 shl 3
-    const val GRAPHICS_STORAGE_WRITE = 1 shl 4
-    const val COMPUTE_STORAGE_READ = 1 shl 5
-    const val COMPUTE_STORAGE_WRITE = 1 shl 6
+    const val COMPUTE_STORAGE_READ = 1 shl 4
+    const val COMPUTE_STORAGE_WRITE = 1 shl 5
+    const val COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE = 1 shl 6
+
+    /** Alias kept for source compatibility; SDL calls this flag SAMPLER. */
+    const val SAMPLE = SAMPLER
 }
 
 /** Buffer usage flags (values match SDL3's SDL_GPUBufferUsageFlags). */
 object SDLGPUBufferUsage {
-    const val GRAPHICS_STORAGE_READ = 1 shl 0
-    const val COMPUTE_STORAGE_READ = 1 shl 1
-    const val COMPUTE_STORAGE_WRITE = 1 shl 2
-    const val VERTEX = 1 shl 3
-    const val INDEX = 1 shl 4
-    const val INDIRECT = 1 shl 5
-    const val GRAPHICS_STORAGE_WRITE = 1 shl 6
+    const val VERTEX = 1 shl 0
+    const val INDEX = 1 shl 1
+    const val INDIRECT = 1 shl 2
+    const val GRAPHICS_STORAGE_READ = 1 shl 3
+    const val COMPUTE_STORAGE_READ = 1 shl 4
+    const val COMPUTE_STORAGE_WRITE = 1 shl 5
 }
 
 /**
@@ -210,9 +212,9 @@ object SDLGPUBlendFactor {
     const val ONE_MINUS_SRC_ALPHA = 0x8
     const val DST_ALPHA = 0x9
     const val ONE_MINUS_DST_ALPHA = 0xA
-    const val SRC_ALPHA_SATURATE = 0xB
-    const val CONSTANT_COLOR = 0xC
-    const val ONE_MINUS_CONSTANT_COLOR = 0xD
+    const val CONSTANT_COLOR = 0xB
+    const val ONE_MINUS_CONSTANT_COLOR = 0xC
+    const val SRC_ALPHA_SATURATE = 0xD
 }
 
 /** Blend operations (values match SDL3's SDL_GPUBlendOp). */
@@ -759,10 +761,4 @@ expect object SDLGPU {
 
     /** The names of the available GPU drivers. */
     val drivers: List<String>
-}
-
-/** Device creation flags. */
-object SDLGPUDeviceFlags {
-    const val DEBUGMODE = 1 shl 1
-    const val VALIDATION = 1 shl 2
 }

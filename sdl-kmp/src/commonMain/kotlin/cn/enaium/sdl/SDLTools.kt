@@ -28,14 +28,14 @@ package cn.enaium.sdl
 
 /** Log priorities (values match SDL3's SDL_LogPriority). */
 object SDLLogPriority {
-    const val TRACE = 0
-    const val VERBOSE = 1
-    const val DEBUG = 2
-    const val INFO = 3
-    const val WARN = 4
-    const val ERROR = 5
-    const val CRITICAL = 6
-    const val INVALID = 7
+    const val INVALID = 0
+    const val TRACE = 1
+    const val VERBOSE = 2
+    const val DEBUG = 3
+    const val INFO = 4
+    const val WARN = 5
+    const val ERROR = 6
+    const val CRITICAL = 7
 }
 
 /** Log categories (values match SDL3's SDL_LogCategory). */

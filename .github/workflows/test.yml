@@ -77,6 +77,9 @@ jobs:
       - name: Run example (macosArm64, headless)
         run: SDL_VIDEO_DRIVER=dummy ./gradlew --no-daemon :examples:sdl_renderer:runDebugExecutableMacosArm64
 
+      - name: Compile and link the benchmarks
+        run: ./gradlew --no-daemon :benchmarks:compileKotlinJvm :benchmarks:linkDebugExecutableMacosArm64
+
   test-linux:
     name: Test Linux x64
     runs-on: ubuntu-latest
@@ -139,6 +142,9 @@ jobs:
 
       - name: Run example (linuxX64, headless)
         run: SDL_VIDEO_DRIVER=dummy ./gradlew --no-daemon :examples:sdl_renderer:runDebugExecutableLinuxX64
+
+      - name: Compile and link the benchmarks
+        run: ./gradlew --no-daemon :benchmarks:compileKotlinJvm :benchmarks:linkDebugExecutableLinuxX64
 
   test-android:
     name: Test Android (androidNative + APK)

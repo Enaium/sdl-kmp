@@ -16,6 +16,10 @@
 #   public *;
 #}
 
+# JNI looks these up by name (GetStaticMethodID), so R8 must not strip or
+# rename the class or its callbacks.
+-keep class cn.enaium.sdl.Jni { *; }
+
 -keep,includedescriptorclasses,allowoptimization class org.libsdl.app.SDLActivity {
     java.lang.String nativeGetHint(java.lang.String); # Java-side doesn't use this, so it gets minified, but C-side still tries to register it
     java.lang.String clipboardGetText();

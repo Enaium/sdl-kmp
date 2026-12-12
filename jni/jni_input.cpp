@@ -149,9 +149,15 @@ SDLJNI_FUNC(jlongArray) SDLJNI_NAME(getTouchFingers)(JNIEnv *env, jclass, jint t
         const SDL_Finger *finger = fingers[i];
         if (finger == nullptr) continue;
         out.push_back(static_cast<jlong>(finger->id));
-        out.push_back(static_cast<jlong>(*reinterpret_cast<const Uint32 *>(&finger->x)));
-        out.push_back(static_cast<jlong>(*reinterpret_cast<const Uint32 *>(&finger->y)));
-        out.push_back(static_cast<jlong>(*reinterpret_cast<const Uint32 *>(&finger->pressure)));
+        Uint32 xBits;
+        Uint32 yBits;
+        Uint32 pressureBits;
+        SDL_memcpy(&xBits, &finger->x, sizeof(xBits));
+        SDL_memcpy(&yBits, &finger->y, sizeof(yBits));
+        SDL_memcpy(&pressureBits, &finger->pressure, sizeof(pressureBits));
+        out.push_back(static_cast<jlong>(xBits));
+        out.push_back(static_cast<jlong>(yBits));
+        out.push_back(static_cast<jlong>(pressureBits));
     }
     SDL_free(fingers);
     return sdl_kmp_jni_new_long_array(env, out);

@@ -200,6 +200,7 @@ internal object Jni {
         texCoords: FloatArray,
         indices: IntArray?,
     ): Boolean
+    external fun renderGeometryRaw(renderer: Long, texture: Long, xy: FloatArray, colors: FloatArray, texCoords: FloatArray, indices: IntArray?): Boolean
     external fun renderReadPixels(renderer: Long, rect: IntArray?): Long
     external fun setRenderLogicalPresentation(renderer: Long, width: Int, height: Int, mode: Int): Boolean
     external fun getRenderLogicalPresentationRect(renderer: Long): FloatArray?
@@ -219,8 +220,8 @@ internal object Jni {
     external fun setTextureBlendMode(texture: Long, mode: Int): Boolean
     external fun setTextureScaleMode(texture: Long, mode: Int): Boolean
     external fun updateTexture(texture: Long, rect: IntArray?, pixels: ByteArray, pitch: Int): Boolean
-    external fun lockTexture(texture: Long, rect: IntArray?, outPixels: ByteArray, outPitch: IntArray): Boolean
-    external fun unlockTexture(texture: Long)
+    external fun lockTexture(texture: Long, rect: IntArray?, outPitch: IntArray): ByteArray?
+    external fun unlockTexture(texture: Long, pixels: ByteArray?)
     external fun destroyTexture(texture: Long)
 
     // =========================================================================
@@ -232,7 +233,7 @@ internal object Jni {
     external fun destroySurface(surface: Long)
     external fun getSurfaceColorspace(surface: Long): Int
     external fun lockSurface(surface: Long): Boolean
-    external fun unlockSurface(surface: Long)
+    external fun unlockSurface(surface: Long, pixels: ByteArray?)
     external fun surfaceFillRect(surface: Long, rect: IntArray?, r: Int, g: Int, b: Int, a: Int): Boolean
     external fun surfaceFillRects(surface: Long, rects: IntArray, r: Int, g: Int, b: Int, a: Int): Boolean
     external fun surfaceBlit(src: Long, srcRect: IntArray?, dst: Long, dstRect: IntArray?): Boolean
@@ -305,8 +306,8 @@ internal object Jni {
     external fun getDisplayName(displayId: Int): String?
     external fun getDisplayBounds(displayId: Int): IntArray
     external fun getDisplayUsableBounds(displayId: Int): IntArray
-    external fun getCurrentDisplayMode(displayId: Int): FloatArray?
-    external fun getDesktopDisplayMode(displayId: Int): FloatArray?
+    external fun getCurrentDisplayMode(displayId: Int): DoubleArray?
+    external fun getDesktopDisplayMode(displayId: Int): DoubleArray?
 
     // =========================================================================
     // Pixels / clipboard / hints
@@ -494,6 +495,7 @@ internal object Jni {
     external fun pauseAudioDevice(deviceId: Int)
     external fun resumeAudioDevice(deviceId: Int)
     external fun audioDevicePaused(deviceId: Int): Boolean
+    external fun audioDevicePlayback(deviceId: Int): Boolean
     external fun loadWav(path: String, outSpec: IntArray): ByteArray?
     external fun getAudioDeviceFormat(deviceId: Int): IntArray?
     external fun bindAudioStream(deviceId: Int, stream: Long): Boolean
@@ -748,7 +750,7 @@ internal object Jni {
     external fun getCameraName(deviceId: Int): String?
     external fun getCameraPosition(deviceId: Int): Int
     external fun getCameraSupportedFormats(deviceId: Int): IntArray?
-    external fun openCamera(deviceId: Int, format: Int, width: Int, height: Int, framerate: Int): Long
+    external fun openCamera(deviceId: Int, hasSpec: Boolean, format: Int, width: Int, height: Int, framerate: Int): Long
     external fun getCameraFormat(camera: Long): IntArray?
     external fun getCameraPermissionState(camera: Long): Int
     external fun acquireCameraFrame(camera: Long): Long

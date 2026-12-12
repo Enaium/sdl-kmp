@@ -72,27 +72,38 @@ actual object SDLLog {
     }
 
     actual fun setOutputFunction(output: SDLLogOutput?) {
+        val oldHolders = logOutputHolders
+        logOutputHolders = emptyMap()
+        logOutputCallbacks = emptyMap()
         if (output == null) {
-            logOutputCallbacks.clear()
             SDL_SetLogOutputFunction(null, null)
         } else {
             val id = logOutputNextId.getAndIncrement()
-            logOutputCallbacks[id] = output
+            logOutputCallbacks = mapOf(id to output)
             val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-            logOutputHolders[id] = holder.ptr
+            logOutputHolders = mapOf(id to holder.ptr)
             SDL_SetLogOutputFunction(staticCFunction(::nativeLogOutput), holder.ptr)
         }
+        // The previous userdata can no longer be reached by new log calls.
+        oldHolders.values.forEach { nativeHeap.free(it) }
     }
 }
 
-private val logOutputCallbacks = kotlin.collections.mutableMapOf<Long, SDLLogOutput>()
-private val logOutputHolders = kotlin.collections.mutableMapOf<Long, CPointer<LongVar>>()
+@kotlin.concurrent.Volatile
+private var logOutputCallbacks: Map<Long, SDLLogOutput> = emptyMap()
+
+@kotlin.concurrent.Volatile
+private var logOutputHolders: Map<Long, CPointer<LongVar>> = emptyMap()
 private val logOutputNextId = AtomicLong(0)
 
 private fun nativeLogOutput(userdata: COpaquePointer?, category: Int, priority: SDL_LogPriority, message: CPointer<ByteVar>?) {
     val id = userdata?.reinterpret<LongVar>()?.pointed?.value ?: return
     val cb = logOutputCallbacks[id] ?: return
-    cb.log(priority.value.toInt(), category, message?.toKString() ?: "")
+    try {
+        cb.log(priority.value.toInt(), category, message?.toKString() ?: "")
+    } catch (t: Throwable) {
+        // Never let an exception escape into SDL's C frame.
+    }
 }
 
 private fun logPriorityOf(value: Int): SDL_LogPriority = when (value) {
@@ -110,24 +121,26 @@ private fun logPriorityOf(value: Int): SDL_LogPriority = when (value) {
 // Threads
 // =========================================================================
 
-private val threadCallbacks = kotlin.collections.mutableMapOf<Long, (Int) -> Unit>()
-private val threadHolders = kotlin.collections.mutableMapOf<Long, CPointer<LongVar>>()
+@kotlin.concurrent.Volatile
+private var threadCallbacks: Map<Long, (Int) -> Unit> = emptyMap()
+
+@kotlin.concurrent.Volatile
+private var threadHolders: Map<Long, CPointer<LongVar>> = emptyMap()
 private val threadNextId = AtomicLong(0)
 
 private fun nativeThreadFn(userdata: COpaquePointer?): Int {
     val id = userdata?.reinterpret<LongVar>()?.pointed?.value ?: return 1
     val fn = threadCallbacks[id]
-    if (fn == null) {
-        threadCallbacks.remove(id)
-        return 1
-    }
     val result = try {
-        fn(id.toInt())
+        fn?.invoke(id.toInt())
         0
     } catch (t: Throwable) {
         1
     }
-    threadCallbacks.remove(id)
+    threadCallbacks = threadCallbacks - id
+    val holder = threadHolders[id]
+    threadHolders = threadHolders - id
+    if (holder != null) nativeHeap.free(holder)
     return result
 }
 
@@ -306,13 +319,13 @@ actual object SDLThreads {
 
     actual fun createThread(name: String?, fn: (Int) -> Unit): SDLThread? {
         val id = threadNextId.getAndIncrement()
-        threadCallbacks[id] = fn
+        threadCallbacks = threadCallbacks + (id to fn)
         val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-        threadHolders[id] = holder.ptr
+        threadHolders = threadHolders + (id to holder.ptr)
         val ptr = sdl3.SDL_CreateThreadRuntime(staticCFunction(::nativeThreadFn), name, holder.ptr, null, null)
         if (ptr == null) {
-            threadCallbacks.remove(id)
-            threadHolders.remove(id)
+            threadCallbacks = threadCallbacks - id
+            threadHolders = threadHolders - id
             nativeHeap.free(holder)
         }
         return ptr?.let { NativeSDLThread(it) }
@@ -405,20 +418,20 @@ actual object SDLIO {
     actual fun openFile(path: String, mode: String): SDLIOStream? =
         SDL_IOFromFile(path, mode)?.let { NativeSDLIOStream(it, owned = true) }
 
-    actual fun fromMem(data: ByteArray): SDLIOStream? = memScoped {
-        val ptr = allocArray<ByteVar>(data.size)
-        if (data.isNotEmpty()) {
-            data.usePinned { pinned -> memcpy(ptr, pinned.addressOf(0), data.size.convert()) }
-        }
-        SDL_kmp_IOFromMem(ptr, data.size)?.let { NativeSDLIOStream(it, owned = true) }
-    }
+    actual fun fromMem(data: ByteArray): SDLIOStream? = streamFromOwnedMem(data, constant = false)
 
-    actual fun fromConstMem(data: ByteArray): SDLIOStream? = memScoped {
-        val ptr = allocArray<ByteVar>(data.size)
-        if (data.isNotEmpty()) {
-            data.usePinned { pinned -> memcpy(ptr, pinned.addressOf(0), data.size.convert()) }
+    actual fun fromConstMem(data: ByteArray): SDLIOStream? = streamFromOwnedMem(data, constant = true)
+
+    private fun streamFromOwnedMem(data: ByteArray, constant: Boolean): SDLIOStream? {
+        // SDL_IOFromMem does not copy the buffer, so hand SDL a private copy it
+        // frees itself when the stream is closed.
+        val flag = if (constant) 1 else 0
+        val stream = if (data.isEmpty()) {
+            SDL_kmp_IOFromOwnedMem(null, 0, flag)
+        } else {
+            data.usePinned { pinned -> SDL_kmp_IOFromOwnedMem(pinned.addressOf(0), data.size, flag) }
         }
-        SDL_kmp_IOFromConstMem(ptr, data.size)?.let { NativeSDLIOStream(it, owned = true) }
+        return stream?.let { NativeSDLIOStream(it, owned = true) }
     }
 
     actual fun loadFile(path: String): ByteArray? = memScoped {
@@ -436,8 +449,11 @@ actual object SDLIO {
             ?: throw IllegalArgumentException("stream is not a native SDL IO stream")
         return memScoped {
             val size = alloc<IntVar>()
-            val data = SDL_kmp_LoadFileIO(native.check(), size.ptr) ?: return null
+            val ptr = native.check()
+            val data = SDL_kmp_LoadFileIO(ptr, size.ptr)
+            // SDL_LoadFile_IO closes the stream, even when it returns null.
             native.raw = null
+            if (data == null) return null
             try {
                 data.reinterpret<ByteVar>().readBytes(size.value)
             } finally {
@@ -625,19 +641,18 @@ actual object SDLCameras {
     }
 
     actual fun open(deviceId: Int, spec: SDLCameraSpec?): SDLCamera {
-        val native = memScoped {
-            spec?.let {
+        val ptr = memScoped {
+            val specPtr = spec?.let {
                 val s = alloc<SDL_CameraSpec>()
                 s.format = it.format.toUInt()
                 s.width = it.width
                 s.height = it.height
                 s.framerate_numerator = it.framerate
-                s.framerate_denominator = 1
+                s.framerate_denominator = if (it.framerate > 0) 1 else 0
                 s.ptr
             }
-        }
-        val ptr = SDL_OpenCamera(deviceId.toUInt(), native)
-            ?: throw IllegalStateException("SDL_OpenCamera failed: ${SDL.error()}")
+            SDL_OpenCamera(deviceId.toUInt(), specPtr)
+        } ?: throw IllegalStateException("SDL_OpenCamera failed: ${SDL.error()}")
         return NativeSDLCamera(ptr, deviceId)
     }
 }

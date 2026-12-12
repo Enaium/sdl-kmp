@@ -247,6 +247,11 @@ internal class JvmSDLIOStream internal constructor(ptr: Long, private val owned:
         if (it == 0L) throw IllegalStateException("SDL IO stream is closed")
     }
 
+    /** SDL closed the stream (e.g. SDL_LoadFile_IO with closeio); drop the handle. */
+    internal fun markClosed() {
+        ptrValue = 0L
+    }
+
     override fun read(size: Int): ByteArray = Jni.ioRead(check(), size) ?: ByteArray(0)
 
     override fun write(data: ByteArray): Int = Jni.ioWrite(check(), data)
@@ -294,7 +299,11 @@ actual object SDLIO {
     actual fun loadFile(stream: SDLIOStream): ByteArray? {
         val native = stream as? JvmSDLIOStream
             ?: throw IllegalArgumentException("stream is not a JVM SDL IO stream")
-        return Jni.loadFileIO(native.check())
+        val ptr = native.check()
+        val result = Jni.loadFileIO(ptr)
+        // SDL_LoadFile_IO closes the stream (closeio), even on failure.
+        native.markClosed()
+        return result
     }
 }
 
@@ -473,6 +482,7 @@ actual object SDLCameras {
     actual fun open(deviceId: Int, spec: SDLCameraSpec?): SDLCamera {
         val ptr = Jni.openCamera(
             deviceId,
+            spec != null,
             spec?.format ?: 0,
             spec?.width ?: 0,
             spec?.height ?: 0,

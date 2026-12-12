@@ -81,6 +81,33 @@ SDL_IOStream *SDL_kmp_IOFromConstMem(const void *mem, int size)
     return SDL_IOFromConstMem(mem, (size_t)size);
 }
 
+// Copies mem into an SDL-owned buffer and has SDL free it when the stream is
+// closed. SDL_IOFromMem/SDL_IOFromConstMem do not copy the buffer, so the
+// caller must keep it alive for the stream's lifetime; this helper removes
+// that requirement for Kotlin callers.
+SDL_IOStream *SDL_kmp_IOFromOwnedMem(const void *mem, int size, int constant)
+{
+    const size_t len = (size_t)(size > 0 ? size : 1);
+    void *copy = SDL_malloc(len);
+    if (copy == NULL) {
+        return NULL;
+    }
+    if (size > 0 && mem != NULL) {
+        SDL_memcpy(copy, mem, (size_t)size);
+    }
+    SDL_IOStream *stream = constant ? SDL_IOFromConstMem(copy, (size_t)size)
+                                    : SDL_IOFromMem(copy, (size_t)size);
+    if (stream == NULL) {
+        SDL_free(copy);
+        return NULL;
+    }
+    SDL_PropertiesID props = SDL_GetIOProperties(stream);
+    if (props != 0) {
+        SDL_SetPointerProperty(props, SDL_PROP_IOSTREAM_MEMORY_FREE_FUNC_POINTER, (void *)SDL_free);
+    }
+    return stream;
+}
+
 void *SDL_kmp_LoadFile(const char *path, int *size)
 {
     size_t len = 0;
@@ -92,7 +119,7 @@ void *SDL_kmp_LoadFile(const char *path, int *size)
 void *SDL_kmp_LoadFileIO(SDL_IOStream *stream, int *size)
 {
     size_t len = 0;
-    void *data = SDL_LoadFile_IO(stream, false, &len);
+    void *data = SDL_LoadFile_IO(stream, &len, true);
     if (data && size) *size = (int)len;
     return data;
 }

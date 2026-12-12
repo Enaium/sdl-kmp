@@ -225,6 +225,20 @@ interface SDLRenderer : AutoCloseable {
         indices: IntArray? = null,
     ): Boolean
 
+    /**
+     * Batched variant of [renderGeometry] for per-frame vertex generation.
+     *
+     * [xy] holds two floats (x, y) per vertex, [colors] four floats (r, g, b,
+     * a in 0..1) per vertex and [texCoords] two floats (u, v) per vertex.
+     */
+    fun renderGeometryRaw(
+        texture: SDLTexture?,
+        xy: FloatArray,
+        colors: FloatArray,
+        texCoords: FloatArray,
+        indices: IntArray? = null,
+    ): Boolean
+
     /** Reads the current render target into a new surface (null on failure). */
     fun renderReadPixels(rect: SDLRect?): SDLSurface?
 

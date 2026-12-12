@@ -79,6 +79,7 @@ size_t SDL_kmp_ReadIO(struct SDL_IOStream *stream, void *buffer, int size);
 size_t SDL_kmp_WriteIO(struct SDL_IOStream *stream, const void *buffer, int size);
 struct SDL_IOStream *SDL_kmp_IOFromMem(void *mem, int size);
 struct SDL_IOStream *SDL_kmp_IOFromConstMem(const void *mem, int size);
+struct SDL_IOStream *SDL_kmp_IOFromOwnedMem(const void *mem, int size, int constant);
 void *SDL_kmp_LoadFile(const char *path, int *size);
 void *SDL_kmp_LoadFileIO(struct SDL_IOStream *stream, int *size);
 void *SDL_kmp_ReadProcess(struct SDL_Process *process, int *size, int *exitcode);

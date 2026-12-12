@@ -512,6 +512,17 @@ internal class JvmSDLRenderer internal constructor(ptr: Long) : SDLRenderer {
         return Jni.renderGeometry(ptr, t, positions, colors, texCoords, indices)
     }
 
+    override fun renderGeometryRaw(
+        texture: SDLTexture?,
+        xy: FloatArray,
+        colors: FloatArray,
+        texCoords: FloatArray,
+        indices: IntArray?,
+    ): Boolean {
+        val t = (texture as? JvmSDLTexture)?.ptr ?: 0L
+        return Jni.renderGeometryRaw(ptr, t, xy, colors, texCoords, indices)
+    }
+
     override fun renderReadPixels(rect: SDLRect?): SDLSurface? {
         val surface = Jni.renderReadPixels(ptr, rect?.let { intArrayOf(it.x, it.y, it.width, it.height) })
         if (surface == 0L) return null
@@ -638,6 +649,9 @@ actual object SDL {
         )
         val ptr = Jni.createRenderer(windowPtr, name)
         check(ptr != 0L) { "SDL_CreateRenderer failed: ${SDL.error()}" }
+        if (flags and SDLRendererFlags.PRESENTVSYNC != 0) {
+            Jni.setRenderVSync(ptr, 1)
+        }
         return JvmSDLRenderer(ptr)
     }
 
@@ -761,7 +775,7 @@ actual object SDL {
     actual fun openAudioDevice(deviceId: Int, spec: SDLAudioSpec): SDLAudioDevice {
         val id = Jni.openAudioDevice(deviceId, spec.format, spec.channels, spec.freq)
         check(id != 0) { "SDL_OpenAudioDevice failed: ${SDL.error()}" }
-        return JvmSDLAudioDevice(id, spec, recording = false)
+        return JvmSDLAudioDevice(id, spec, recording = !Jni.audioDevicePlayback(id))
     }
 
     actual fun openAudioDeviceStream(deviceId: Int, spec: SDLAudioSpec): SDLAudioStream {
@@ -1182,13 +1196,13 @@ internal class JvmSDLDisplay(override val id: Int) : SDLDisplay {
         get() = Jni.getPrimaryDisplay() == id
 }
 
-private fun FloatArray.toCommon(): SDLDisplayMode =
+private fun DoubleArray.toCommon(): SDLDisplayMode =
     SDLDisplayMode(
         format = this[0].toInt(),
         width = this[1].toInt(),
         height = this[2].toInt(),
-        refreshRate = this[3],
-        pixelDensity = this[4],
+        refreshRate = this[3].toFloat(),
+        pixelDensity = this[4].toFloat(),
     )
 
 // =========================================================================
@@ -1262,18 +1276,20 @@ internal class JvmSDLTexture internal constructor(
         )
     }
 
+    private var lockPixels: ByteArray? = null
+
     override fun lock(rect: SDLRect?): SDLTextureLock? {
         val rectArr = rect?.let { intArrayOf(it.x, it.y, it.width, it.height) }
-        val bytes = (if (rect == null) size else SDLFloatPoint(rect.width.toFloat(), rect.height.toFloat()))
-        val byteCount = bytes.x.toInt() * bytes.y.toInt() * 4
-        val pixels = ByteArray(byteCount)
         val pitch = IntArray(1)
-        if (!Jni.lockTexture(check(), rectArr, pixels, pitch)) return null
+        val pixels = Jni.lockTexture(check(), rectArr, pitch) ?: return null
+        lockPixels = pixels
         return SDLTextureLock(pixels, pitch[0])
     }
 
     override fun unlock() {
-        Jni.unlockTexture(check())
+        val pixels = lockPixels
+        lockPixels = null
+        Jni.unlockTexture(check(), pixels)
     }
 
     override fun close() {
@@ -1307,13 +1323,21 @@ internal class JvmSDLSurface internal constructor(
     override val colorspace: Int get() = Jni.getSurfaceColorspace(check())
     override val pitch: Int get() = Jni.surfacePitch(check())
 
-    override val pixels: ByteArray
-        get() = Jni.surfacePixels(check()) ?: ByteArray(0)
+    private var lockedPixels: ByteArray? = null
 
-    override fun lock(): Boolean = Jni.lockSurface(check())
+    override val pixels: ByteArray
+        get() = lockedPixels ?: (Jni.surfacePixels(check()) ?: ByteArray(0)).also { lockedPixels = it }
+
+    override fun lock(): Boolean {
+        val ok = Jni.lockSurface(check())
+        if (ok) lockedPixels = null
+        return ok
+    }
 
     override fun unlock() {
-        Jni.unlockSurface(check())
+        val pixels = lockedPixels
+        lockedPixels = null
+        Jni.unlockSurface(check(), pixels)
     }
 
     override fun fillRect(rect: SDLRect?, color: SDLColor): Boolean {

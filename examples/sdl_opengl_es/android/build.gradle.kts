@@ -20,9 +20,12 @@ abstract class PrepareJniLibsTask : DefaultTask() {
     @get:Input
     abstract val abis: MapProperty<String, String>
 
+    @get:InputDirectory
+    abstract val binDir: DirectoryProperty
+
     @TaskAction
     fun run() {
-        val bin = project.layout.projectDirectory.dir("../build/bin").asFile
+        val bin = binDir.get().asFile
         outputDir.get().asFile.deleteRecursively()
         abis.get().forEach { (target, abi) ->
             val src = File(bin, "$target/mainDebugShared/libmain.so")
@@ -36,6 +39,7 @@ abstract class PrepareJniLibsTask : DefaultTask() {
 val prepareJniLibs = tasks.register<PrepareJniLibsTask>("prepareJniLibs") {
     outputDir.set(layout.buildDirectory.dir("generated/jniLibs"))
     abis.set(androidAbis)
+    binDir.set(layout.projectDirectory.dir("../build/bin"))
 }
 prepareJniLibs.configure {
     androidAbis.keys.forEach { target ->

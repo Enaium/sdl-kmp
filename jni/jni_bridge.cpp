@@ -64,12 +64,13 @@ JNIEnv *sdl_kmp_jni_get_env() {
     JNIEnv *env = nullptr;
     // GetEnv is declared void** in both the host JDK's and the NDK's jni.h.
     if (g_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        // Daemon attach: SDL-owned threads (audio, event, dialog) must not
+        // keep the JVM alive, and they exit without DetachCurrentThread.
 #if defined(__ANDROID__)
-        // The NDK's jni.h declares AttachCurrentThread with JNIEnv** (the
-        // host JDK's uses void**), so pass &env directly here.
-        g_vm->AttachCurrentThread(&env, nullptr);
+        // The NDK's jni.h declares AttachCurrentThreadAsDaemon with JNIEnv**.
+        g_vm->AttachCurrentThreadAsDaemon(&env, nullptr);
 #else
-        g_vm->AttachCurrentThread(reinterpret_cast<void **>(&env), nullptr);
+        g_vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), nullptr);
 #endif
     }
     return env;
@@ -108,6 +109,10 @@ static bool SDLCALL EventWatchCallback(void *userdata, SDL_Event *event) {
         g_jniClass, g_onEventWatch,
         static_cast<jlong>(reinterpret_cast<intptr_t>(userdata)),
         static_cast<jlong>(reinterpret_cast<intptr_t>(event)));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
     return keep == JNI_TRUE;
 }
 
@@ -130,6 +135,9 @@ void sdl_kmp_jni_dispatch_dialog_callback(jlong id, const char *const *filelist)
         }
     }
     env->CallStaticVoidMethod(g_jniClass, g_onDialogCallback, id, files);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     if (files != nullptr) {
         env->DeleteLocalRef(files);
     }
@@ -148,6 +156,9 @@ void sdl_kmp_jni_dispatch_log_output(jlong id, int category, int priority, const
     }
     jstring msg = env->NewStringUTF(message != nullptr ? message : "");
     env->CallStaticVoidMethod(g_jniClass, g_onLogOutput, id, category, priority, msg);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     env->DeleteLocalRef(msg);
 }
 
@@ -406,7 +417,7 @@ SDLJNI_FUNC(void) SDLJNI_NAME(restoreWindow)(JNIEnv *, jclass, jlong window) {
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(flashWindow)(JNIEnv *, jclass, jlong window) {
-    SDL_FlashWindow(reinterpret_cast<SDL_Window *>(window), SDL_FLASH_CANCEL);
+    SDL_FlashWindow(reinterpret_cast<SDL_Window *>(window), SDL_FLASH_BRIEFLY);
 }
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(getWindowSurface)(JNIEnv *, jclass, jlong window) {
@@ -743,6 +754,59 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(renderGeometry)(JNIEnv *env, jclass, jlong ren
                : JNI_FALSE;
 }
 
+// Batched variant: xy = 2 floats, colors = 4 floats, uv = 2 floats per vertex.
+// The arrays are pinned instead of copied: at 10k quads the copy dominated the
+// per-frame cost.
+SDLJNI_FUNC(jboolean) SDLJNI_NAME(renderGeometryRaw)(JNIEnv *env, jclass, jlong renderer,
+                                                     jlong texture, jfloatArray xy,
+                                                     jfloatArray colors, jfloatArray texCoords,
+                                                     jintArray indices) {
+    jsize xyLen = env->GetArrayLength(xy);
+    int vertexCount = static_cast<int>(xyLen / 2);
+    if (vertexCount <= 0) return JNI_TRUE;
+    // Critical sections pin instead of copying: 10k quads upload ~1.4 MB of
+    // floats per frame and a copy doubled the draw cost.
+    jfloat *xyV = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(xy, nullptr));
+    if (xyV == nullptr) return JNI_FALSE;
+
+    jfloat *colorV = nullptr;
+    if (colors != nullptr && env->GetArrayLength(colors) >= vertexCount * 4) {
+        colorV = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(colors, nullptr));
+    }
+    jfloat *uvV = nullptr;
+    if (texCoords != nullptr && env->GetArrayLength(texCoords) >= vertexCount * 2) {
+        uvV = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(texCoords, nullptr));
+    }
+    jint *idxV = nullptr;
+    jsize indexCount = 0;
+    if (indices != nullptr) {
+        indexCount = env->GetArrayLength(indices);
+        if (indexCount > 0) {
+            idxV = static_cast<jint *>(env->GetPrimitiveArrayCritical(indices, nullptr));
+        }
+    }
+
+    jboolean result = SDL_RenderGeometryRaw(
+                          reinterpret_cast<SDL_Renderer *>(renderer),
+                          reinterpret_cast<SDL_Texture *>(texture),
+                          xyV, 2 * static_cast<int>(sizeof(float)),
+                          colorV == nullptr ? nullptr
+                                            : reinterpret_cast<const SDL_FColor *>(colorV),
+                          4 * static_cast<int>(sizeof(float)),
+                          uvV, 2 * static_cast<int>(sizeof(float)),
+                          vertexCount,
+                          idxV, idxV == nullptr ? 0 : static_cast<int>(indexCount),
+                          static_cast<int>(sizeof(int)))
+                          ? JNI_TRUE
+                          : JNI_FALSE;
+
+    if (idxV != nullptr) env->ReleasePrimitiveArrayCritical(indices, idxV, JNI_ABORT);
+    if (uvV != nullptr) env->ReleasePrimitiveArrayCritical(texCoords, uvV, JNI_ABORT);
+    if (colorV != nullptr) env->ReleasePrimitiveArrayCritical(colors, colorV, JNI_ABORT);
+    env->ReleasePrimitiveArrayCritical(xy, xyV, JNI_ABORT);
+    return result;
+}
+
 SDLJNI_FUNC(jlong) SDLJNI_NAME(renderReadPixels)(JNIEnv *env, jclass, jlong renderer,
                                                  jintArray rectArr) {
     std::vector<jint> v;
@@ -861,38 +925,90 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(updateTexture)(JNIEnv *env, jclass, jlong text
                : JNI_FALSE;
 }
 
-// Copies the locked pixel data into outPixels and the row pitch into outPitch.
-SDLJNI_FUNC(jboolean) SDLJNI_NAME(lockTexture)(JNIEnv *env, jclass, jlong texture,
-                                               jintArray rectArr, jbyteArray outPixels,
-                                               jintArray outPitch) {
+// Locked textures whose pixels were handed to Kotlin, so unlockTexture can
+// write the caller's edits back before SDL_UnlockTexture.
+namespace {
+struct SdlKmpLockedTexture {
+    void *pixels = nullptr;
+    int pitch = 0;
+    int height = 0;
+};
+
+std::mutex g_lockedTextureMutex;
+std::unordered_map<SDL_Texture *, SdlKmpLockedTexture> g_lockedTextures;
+}  // namespace
+
+// Locks the texture and copies the locked region into a new byte array; the
+// lock stays held until unlockTexture, which copies the array back.
+SDLJNI_FUNC(jbyteArray) SDLJNI_NAME(lockTexture)(JNIEnv *env, jclass, jlong texture,
+                                                 jintArray rectArr, jintArray outPitch) {
     std::vector<jint> v;
     SDL_Rect rect{};
     SDL_Rect *rectPtr = nullptr;
+    int height = 0;
     if (sdl_kmp_jni_read_int_array(env, rectArr, v)) {
         rect = SDL_Rect{v[0], v[1], v[2], v[3]};
         rectPtr = &rect;
+        height = rect.h;
     }
+    SDL_Texture *tex = reinterpret_cast<SDL_Texture *>(texture);
     void *pixels = nullptr;
     int pitch = 0;
-    if (!SDL_LockTexture(reinterpret_cast<SDL_Texture *>(texture), rectPtr, &pixels, &pitch)) {
-        return JNI_FALSE;
+    if (!SDL_LockTexture(tex, rectPtr, &pixels, &pitch)) {
+        return nullptr;
     }
-    jsize byteCount = env->GetArrayLength(outPixels);
-    if (pixels != nullptr && byteCount > 0) {
-        env->SetByteArrayRegion(outPixels, 0, byteCount, static_cast<const jbyte *>(pixels));
+    if (height <= 0) {
+        float w = 0;
+        float h = 0;
+        SDL_GetTextureSize(tex, &w, &h);
+        height = static_cast<int>(h);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_lockedTextureMutex);
+        g_lockedTextures[tex] = SdlKmpLockedTexture{pixels, pitch, height};
     }
     jint pitchValue = pitch;
     env->SetIntArrayRegion(outPitch, 0, 1, &pitchValue);
-    SDL_UnlockTexture(reinterpret_cast<SDL_Texture *>(texture));
-    return JNI_TRUE;
+    jsize byteCount = pitch > 0 && height > 0 ? static_cast<jsize>(pitch) * height : 0;
+    jbyteArray result = env->NewByteArray(byteCount);
+    if (result != nullptr && pixels != nullptr && byteCount > 0) {
+        env->SetByteArrayRegion(result, 0, byteCount, static_cast<const jbyte *>(pixels));
+    }
+    return result;
 }
 
-SDLJNI_FUNC(void) SDLJNI_NAME(unlockTexture)(JNIEnv *, jclass, jlong texture) {
-    SDL_UnlockTexture(reinterpret_cast<SDL_Texture *>(texture));
+SDLJNI_FUNC(void) SDLJNI_NAME(unlockTexture)(JNIEnv *env, jclass, jlong texture,
+                                              jbyteArray pixels) {
+    SDL_Texture *tex = reinterpret_cast<SDL_Texture *>(texture);
+    SdlKmpLockedTexture locked;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(g_lockedTextureMutex);
+        auto it = g_lockedTextures.find(tex);
+        if (it != g_lockedTextures.end()) {
+            locked = it->second;
+            g_lockedTextures.erase(it);
+            found = true;
+        }
+    }
+    if (found && pixels != nullptr && locked.pixels != nullptr) {
+        jsize count = env->GetArrayLength(pixels);
+        jsize expected = static_cast<jsize>(locked.pitch) * locked.height;
+        if (count > expected) count = expected;
+        if (count > 0) {
+            env->GetByteArrayRegion(pixels, 0, count, static_cast<jbyte *>(locked.pixels));
+        }
+    }
+    SDL_UnlockTexture(tex);
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(destroyTexture)(JNIEnv *, jclass, jlong texture) {
-    SDL_DestroyTexture(reinterpret_cast<SDL_Texture *>(texture));
+    SDL_Texture *tex = reinterpret_cast<SDL_Texture *>(texture);
+    {
+        std::lock_guard<std::mutex> lock(g_lockedTextureMutex);
+        g_lockedTextures.erase(tex);
+    }
+    SDL_DestroyTexture(tex);
 }
 
 SDLJNI_FUNC(jintArray) SDLJNI_NAME(getTextureProperties)(JNIEnv *env, jclass, jlong texture) {
@@ -932,8 +1048,19 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(lockSurface)(JNIEnv *, jclass, jlong surface) 
     return SDL_LockSurface(reinterpret_cast<SDL_Surface *>(surface)) ? JNI_TRUE : JNI_FALSE;
 }
 
-SDLJNI_FUNC(void) SDLJNI_NAME(unlockSurface)(JNIEnv *, jclass, jlong surface) {
-    SDL_UnlockSurface(reinterpret_cast<SDL_Surface *>(surface));
+// Copies the caller's pixels back into the surface before unlocking.
+SDLJNI_FUNC(void) SDLJNI_NAME(unlockSurface)(JNIEnv *env, jclass, jlong surface,
+                                              jbyteArray pixels) {
+    SDL_Surface *s = reinterpret_cast<SDL_Surface *>(surface);
+    if (s != nullptr && pixels != nullptr && s->pixels != nullptr) {
+        jsize count = env->GetArrayLength(pixels);
+        jsize expected = s->pitch * s->h;
+        if (count > expected) count = expected;
+        if (count > 0) {
+            env->GetByteArrayRegion(pixels, 0, count, static_cast<jbyte *>(s->pixels));
+        }
+    }
+    SDL_UnlockSurface(s);
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(surfaceFillRect)(JNIEnv *env, jclass, jlong surface,
@@ -1268,24 +1395,26 @@ SDLJNI_FUNC(jintArray) SDLJNI_NAME(getDisplayUsableBounds)(JNIEnv *env, jclass, 
     return sdl_kmp_jni_new_int_array(env, {rect.x, rect.y, rect.w, rect.h});
 }
 
-SDLJNI_FUNC(jfloatArray) SDLJNI_NAME(getCurrentDisplayMode)(JNIEnv *env, jclass, jint displayId) {
+SDLJNI_FUNC(jdoubleArray) SDLJNI_NAME(getCurrentDisplayMode)(JNIEnv *env, jclass,
+                                                             jint displayId) {
     const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(displayId);
     if (mode == nullptr) return nullptr;
-    return sdl_kmp_jni_new_float_array(env, {static_cast<jfloat>(mode->format),
-                                             static_cast<jfloat>(mode->w),
-                                             static_cast<jfloat>(mode->h),
-                                             static_cast<jfloat>(mode->refresh_rate),
-                                             mode->pixel_density});
+    return sdl_kmp_jni_new_double_array(env, {static_cast<jdouble>(mode->format),
+                                              static_cast<jdouble>(mode->w),
+                                              static_cast<jdouble>(mode->h),
+                                              static_cast<jdouble>(mode->refresh_rate),
+                                              static_cast<jdouble>(mode->pixel_density)});
 }
 
-SDLJNI_FUNC(jfloatArray) SDLJNI_NAME(getDesktopDisplayMode)(JNIEnv *env, jclass, jint displayId) {
+SDLJNI_FUNC(jdoubleArray) SDLJNI_NAME(getDesktopDisplayMode)(JNIEnv *env, jclass,
+                                                             jint displayId) {
     const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(displayId);
     if (mode == nullptr) return nullptr;
-    return sdl_kmp_jni_new_float_array(env, {static_cast<jfloat>(mode->format),
-                                             static_cast<jfloat>(mode->w),
-                                             static_cast<jfloat>(mode->h),
-                                             static_cast<jfloat>(mode->refresh_rate),
-                                             mode->pixel_density});
+    return sdl_kmp_jni_new_double_array(env, {static_cast<jdouble>(mode->format),
+                                              static_cast<jdouble>(mode->w),
+                                              static_cast<jdouble>(mode->h),
+                                              static_cast<jdouble>(mode->refresh_rate),
+                                              static_cast<jdouble>(mode->pixel_density)});
 }
 
 // ===========================================================================
@@ -1576,11 +1705,10 @@ SDLJNI_FUNC(void) SDLJNI_NAME(setLogOutputFunctionNull)(JNIEnv *, jclass) {
 // ===========================================================================
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(basePath)(JNIEnv *env, jclass) {
+    // SDL caches this string and frees it in SDL_Quit; it is not caller-owned.
     const char *path = SDL_GetBasePath();
     if (path == nullptr) return nullptr;
-    jstring result = env->NewStringUTF(path);
-    SDL_free(const_cast<char *>(path));
-    return result;
+    return env->NewStringUTF(path);
 }
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(getPrefPath)(JNIEnv *env, jclass, jstring orgName,
@@ -1597,11 +1725,10 @@ SDLJNI_FUNC(jstring) SDLJNI_NAME(getPrefPath)(JNIEnv *env, jclass, jstring orgNa
 }
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(getUserFolder)(JNIEnv *env, jclass, jint folder) {
+    // SDL caches this string and frees it in SDL_Quit; it is not caller-owned.
     const char *path = SDL_GetUserFolder(static_cast<SDL_Folder>(folder));
     if (path == nullptr) return nullptr;
-    jstring result = env->NewStringUTF(path);
-    SDL_free(const_cast<char *>(path));
-    return result;
+    return env->NewStringUTF(path);
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(createDirectory)(JNIEnv *env, jclass, jstring path) {

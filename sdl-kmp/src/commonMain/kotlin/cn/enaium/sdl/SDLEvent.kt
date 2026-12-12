@@ -25,7 +25,7 @@ package cn.enaium.sdl
 /** SDL event type values (SDL_EVENT_*). */
 object SDLEventType {
     const val QUIT = 0x100
-    const val WINDOW_FIRST = 0x200
+    const val WINDOW_FIRST = 0x202
     const val KEY_FIRST = 0x300
     const val KEY_DOWN = 0x300
     const val KEY_UP = 0x301
@@ -36,7 +36,7 @@ object SDLEventType {
     const val MOUSE_BUTTON_DOWN = 0x401
     const val MOUSE_BUTTON_UP = 0x402
     const val MOUSE_WHEEL = 0x403
-    const val DISPLAY_FIRST = 0x150
+    const val DISPLAY_FIRST = 0x151
     const val DISPLAY_ORIENTATION = 0x151
     const val DISPLAY_ADDED = 0x152
     const val DISPLAY_REMOVED = 0x153
@@ -44,14 +44,15 @@ object SDLEventType {
     const val DISPLAY_DESKTOP_MODE_CHANGED = 0x155
     const val DISPLAY_CURRENT_MODE_CHANGED = 0x156
     const val DISPLAY_CONTENT_SCALE_CHANGED = 0x157
-    const val DISPLAY_FIRST_DISPLAY = 0x158
+    const val DISPLAY_USABLE_BOUNDS_CHANGED = 0x158
+    const val DISPLAY_LAST = 0x158
     const val DROP_FIRST = 0x1000
     const val DROP_FILE = 0x1000
     const val DROP_TEXT = 0x1001
     const val DROP_BEGIN = 0x1002
     const val DROP_COMPLETE = 0x1003
     const val DROP_POSITION = 0x1004
-    const val CLIPBOARD_UPDATE = 0x1500
+    const val CLIPBOARD_UPDATE = 0x900
     const val SENSOR_FIRST = 0x1200
     const val SENSOR_UPDATE = 0x1200
     const val JOYSTICK_FIRST = 0x600
@@ -69,10 +70,11 @@ object SDLEventType {
     const val GAMEPAD_BUTTON_UP = 0x652
     const val GAMEPAD_ADDED = 0x653
     const val GAMEPAD_REMOVED = 0x654
-    const val GAMEPAD_TOUCHPAD_DOWN = 0x655
-    const val GAMEPAD_TOUCHPAD_MOTION = 0x656
-    const val GAMEPAD_TOUCHPAD_UP = 0x657
-    const val GAMEPAD_SENSOR_UPDATE = 0x658
+    const val GAMEPAD_STEAM_HANDLE_UPDATED = 0x655
+    const val GAMEPAD_TOUCHPAD_DOWN = 0x656
+    const val GAMEPAD_TOUCHPAD_MOTION = 0x657
+    const val GAMEPAD_TOUCHPAD_UP = 0x658
+    const val GAMEPAD_SENSOR_UPDATE = 0x659
     const val AUDIO_DEVICE_FIRST = 0x1100
     const val AUDIO_DEVICE_ADDED = 0x1100
     const val AUDIO_DEVICE_REMOVED = 0x1101
@@ -82,8 +84,8 @@ object SDLEventType {
     const val CAMERA_DEVICE_REMOVED = 0x1401
     const val CAMERA_DEVICE_APPROVED = 0x1402
     const val CAMERA_DEVICE_DENIED = 0x1403
-    const val RENDER_DEVICE_RESET = 0x2000
-    const val RENDER_TARGETS_RESET = 0x2001
+    const val RENDER_TARGETS_RESET = 0x2000
+    const val RENDER_DEVICE_RESET = 0x2001
     const val TOUCH_FIRST = 0x700
     const val FINGER_DOWN = 0x700
     const val FINGER_UP = 0x701
@@ -99,7 +101,7 @@ object SDLEventType {
  */
 sealed class SDLEvent {
 
-    /** Monotonic timestamp in milliseconds, from SDL_GetTicks. */
+    /** Monotonic timestamp in nanoseconds, from SDL_GetTicksNS (SDL_Event.common.timestamp). */
     abstract val timestamp: ULong
 
     /** The user requested to quit. */

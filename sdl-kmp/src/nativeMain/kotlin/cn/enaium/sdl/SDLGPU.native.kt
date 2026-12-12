@@ -255,7 +255,14 @@ internal class NativeSDLGPUFence internal constructor(raw: CPointer<SDL_GPUFence
 
     override fun wait(timeoutMs: Int): Boolean {
         val fence = raw ?: return true
-        return device.waitForFences(listOf(this))
+        if (timeoutMs <= 0) return device.waitForFences(listOf(this))
+        val start = SDL_GetTicksNS()
+        val limit = start + timeoutMs.toULong() * 1_000_000uL
+        while (true) {
+            if (SDL_QueryGPUFence(device.check(), fence)) return true
+            if (SDL_GetTicksNS() >= limit) return false
+            SDL_Delay(1u)
+        }
     }
 
     override fun close() {
@@ -1062,7 +1069,6 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
                 SDL_EndGPUCopyPass(pass)
                 val fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)
                 if (fence == null) {
-                    SDL_ReleaseGPUTransferBuffer(check(), buffer)
                     return null
                 }
                 try {
@@ -1103,12 +1109,11 @@ private fun gpuTextureFormatOf(value: Int): SDL_GPUTextureFormat =
  */
 private fun bytesPerPixelOf(format: Int): Int = when (format) {
     SDLGPUTextureFormat.A8_UNORM, SDLGPUTextureFormat.R8_UNORM -> 1
-    SDLGPUTextureFormat.R8G8_UNORM -> 2
+    SDLGPUTextureFormat.R8G8_UNORM, SDLGPUTextureFormat.R16_UNORM,
+    SDLGPUTextureFormat.B5G6R5_UNORM, SDLGPUTextureFormat.B5G5R5A1_UNORM,
+    SDLGPUTextureFormat.B4G4R4A4_UNORM -> 2
     SDLGPUTextureFormat.R8G8B8A8_UNORM, SDLGPUTextureFormat.B8G8R8A8_UNORM,
-    SDLGPUTextureFormat.B4G4R4A4_UNORM, SDLGPUTextureFormat.B5G5R5A1_UNORM,
-    SDLGPUTextureFormat.R10G10B10A2_UNORM -> 4
-    SDLGPUTextureFormat.R16_UNORM -> 2
-    SDLGPUTextureFormat.R16G16_UNORM -> 4
+    SDLGPUTextureFormat.R10G10B10A2_UNORM, SDLGPUTextureFormat.R16G16_UNORM -> 4
     SDLGPUTextureFormat.R16G16B16A16_UNORM -> 8
     else -> 0
 }

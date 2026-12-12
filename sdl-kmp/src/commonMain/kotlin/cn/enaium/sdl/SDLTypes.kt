@@ -82,11 +82,14 @@ object SDLWindowFlags {
     const val NOT_FOCUSABLE: ULong = 0x0000000080000000u
 }
 
-/** Renderer creation flags (values match SDL3). */
+/**
+ * Renderer creation hints.
+ *
+ * SDL3 removed SDL's SDL2 renderer flags; [PRESENTVSYNC] is honored by
+ * [SDL.createRenderer] through [SDLRenderer.setVSync] after creation.
+ */
 object SDLRendererFlags {
     const val PRESENTVSYNC = 0x00000001
-    const val ACCELERATED = 0x00000002
-    const val GPU = 0x00000004
 }
 
 /** Mouse buttons (values match SDL3's SDL_BUTTON_*). */
@@ -312,7 +315,6 @@ object SDLBlendMode {
     const val ADD_PREMULTIPLIED = 0x00000020
     const val MOD = 0x00000004
     const val MUL = 0x00000008
-    const val ALPHA = 0x00000040
     const val INVALID = 0x7FFFFFFF
 }
 

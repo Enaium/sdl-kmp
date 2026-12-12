@@ -71,6 +71,8 @@ fun runBenchmarks(args: Array<String>) {
     var verify = false
     var shot: String? = null
     var gpuDriver: String? = null
+    var collisions = false
+    var batched = false
 
     var i = 0
     while (i < args.size) {
@@ -84,6 +86,8 @@ fun runBenchmarks(args: Array<String>) {
             "-verify" -> verify = true
             "-shot" -> shot = args[++i]
             "-gpu-driver" -> gpuDriver = args[++i]
+            "-collisions" -> collisions = true
+            "-batched" -> batched = true
             else -> error("unknown argument ${args[i]}")
         }
         i++
@@ -93,14 +97,17 @@ fun runBenchmarks(args: Array<String>) {
     check(SDL.init(SDLInitFlags.VIDEO or SDLInitFlags.EVENTS)) {
         "SDL_Init(VIDEO) failed: ${SDL.error()}"
     }
-    println("BENCH_ENV sdl=${SDL.version()} video=${SDL.getCurrentVideoDriver()} squares=$squares frames=$frames warmup=$warmup window=${width}x$height")
+    println(
+        "BENCH_ENV sdl=${SDL.version()} video=${SDL.getCurrentVideoDriver()} squares=$squares " +
+            "frames=$frames warmup=$warmup window=${width}x$height collisions=$collisions batched=$batched",
+    )
 
     try {
         if (variant == "all" || variant == "renderer") {
-            runRendererBenchmark(squares, frames, warmup, width, height, verify, shot)
+            runRendererBenchmark(squares, frames, warmup, width, height, verify, shot, collisions, batched)
         }
         if (variant == "all" || variant == "gpu") {
-            runGpuBenchmark(squares, frames, warmup, width, height, verify, gpuDriver)
+            runGpuBenchmark(squares, frames, warmup, width, height, verify, gpuDriver, collisions)
         }
     } finally {
         SDL.quit()
@@ -120,6 +127,7 @@ internal class BouncingSquares(
     private val width: Float,
     private val height: Float,
     seed: Int = 0x5EED,
+    private val collisions: Boolean = false,
 ) {
     val x = FloatArray(count)
     val y = FloatArray(count)
@@ -149,29 +157,148 @@ internal class BouncingSquares(
         }
     }
 
+    private val cellSize = 40f
+    private val cols = (width / cellSize).toInt() + 1
+    private val rows = (height / cellSize).toInt() + 1
+    private val cellHead = IntArray(cols * rows)
+    private val next = IntArray(count)
+
     /** Advances the simulation by [dt] seconds, bouncing off the edges. */
     fun update(dt: Float) {
-        for (i in 0 until count) {
-            val wi = w[i]
-            val hi = h[i]
-            var px = x[i] + dx[i] * dt
-            var py = y[i] + dy[i] * dt
+        val xs = x
+        val ys = y
+        val ws = w
+        val hs = h
+        val dxs = dx
+        val dys = dy
+        val maxX = width
+        val maxY = height
+        var i = 0
+        while (i < count) {
+            val wi = ws[i]
+            val hi = hs[i]
+            var px = xs[i] + dxs[i] * dt
+            var py = ys[i] + dys[i] * dt
             if (px < 0f) {
                 px = 0f
-                dx[i] = -dx[i]
-            } else if (px + wi > width) {
-                px = width - wi
-                dx[i] = -dx[i]
+                dxs[i] = -dxs[i]
+            } else if (px + wi > maxX) {
+                px = maxX - wi
+                dxs[i] = -dxs[i]
             }
             if (py < 0f) {
                 py = 0f
-                dy[i] = -dy[i]
-            } else if (py + hi > height) {
-                py = height - hi
-                dy[i] = -dy[i]
+                dys[i] = -dys[i]
+            } else if (py + hi > maxY) {
+                py = maxY - hi
+                dys[i] = -dys[i]
             }
-            x[i] = px
-            y[i] = py
+            xs[i] = px
+            ys[i] = py
+            i++
+        }
+        if (collisions) resolveCollisions()
+    }
+
+    /**
+     * Uniform-grid square/square collision resolution: each square is linked
+     * into every cell it overlaps, then every cell's pairs are separated along
+     * the axis of least penetration and their velocities swapped.
+     *
+     * The body is written with local array reads and explicit loops: this is
+     * the hot path of the 10k-square benchmark, and range/`coerceIn` helpers
+     * cost more than the arithmetic they wrap on Kotlin/Native.
+     */
+    private fun resolveCollisions() {
+        val xs = x
+        val ys = y
+        val ws = w
+        val hs = h
+        val dxs = dx
+        val dys = dy
+        val heads = cellHead
+        val links = next
+        val cell = cellSize
+        val colsLocal = cols
+        val rowsLocal = rows
+        val cellCount = colsLocal * rowsLocal
+        var i = 0
+        while (i < cellCount) {
+            heads[i] = -1
+            i++
+        }
+        i = 0
+        while (i < count) {
+            var cx0 = (xs[i] / cell).toInt()
+            if (cx0 < 0) cx0 = 0 else if (cx0 >= colsLocal) cx0 = colsLocal - 1
+            var cy0 = (ys[i] / cell).toInt()
+            if (cy0 < 0) cy0 = 0 else if (cy0 >= rowsLocal) cy0 = rowsLocal - 1
+            var cx1 = ((xs[i] + ws[i]) / cell).toInt()
+            if (cx1 < 0) cx1 = 0 else if (cx1 >= colsLocal) cx1 = colsLocal - 1
+            var cy1 = ((ys[i] + hs[i]) / cell).toInt()
+            if (cy1 < 0) cy1 = 0 else if (cy1 >= rowsLocal) cy1 = rowsLocal - 1
+            var cy = cy0
+            while (cy <= cy1) {
+                val row = cy * colsLocal
+                var cx = cx0
+                while (cx <= cx1) {
+                    val at = row + cx
+                    links[i] = heads[at]
+                    heads[at] = i
+                    cx++
+                }
+                cy++
+            }
+            i++
+        }
+        var at = 0
+        while (at < cellCount) {
+            var a = heads[at]
+            while (a >= 0) {
+                var b = links[a]
+                while (b >= 0) {
+                    val ax = xs[a]
+                    val ay = ys[a]
+                    val aw = ws[a]
+                    val ah = hs[a]
+                    val bx = xs[b]
+                    val by = ys[b]
+                    val bw = ws[b]
+                    val bh = hs[b]
+                    if (ax + aw > bx && bx + bw > ax && ay + ah > by && by + bh > ay) {
+                        val ox = (if (ax + aw < bx + bw) ax + aw else bx + bw) - (if (ax > bx) ax else bx)
+                        val oy = (if (ay + ah < by + bh) ay + ah else by + bh) - (if (ay > by) ay else by)
+                        if (ox < oy) {
+                            val push = ox * 0.5f
+                            if (ax < bx) {
+                                xs[a] = ax - push
+                                xs[b] = bx + push
+                            } else {
+                                xs[a] = ax + push
+                                xs[b] = bx - push
+                            }
+                            val t = dxs[a]
+                            dxs[a] = dxs[b]
+                            dxs[b] = t
+                        } else {
+                            val push = oy * 0.5f
+                            if (ay < by) {
+                                ys[a] = ay - push
+                                ys[b] = by + push
+                            } else {
+                                ys[a] = ay + push
+                                ys[b] = by - push
+                            }
+                            val t = dys[a]
+                            dys[a] = dys[b]
+                            dys[b] = t
+                        }
+                    }
+                    b = links[b]
+                }
+                a = links[a]
+            }
+            at++
         }
     }
 }
@@ -216,21 +343,90 @@ private fun pumpEvents() {
     }
 }
 
-private fun runRendererBenchmark(squares: Int, frames: Int, warmup: Int, width: Int, height: Int, verify: Boolean, shot: String?) {
+private fun runRendererBenchmark(
+    squares: Int,
+    frames: Int,
+    warmup: Int,
+    width: Int,
+    height: Int,
+    verify: Boolean,
+    shot: String?,
+    collisions: Boolean,
+    batched: Boolean,
+) {
     SDL.createWindow("sdl-kmp benchmark: SDL_Renderer", width, height).use { window ->
         SDL.createRenderer(window, null, 0).use { renderer ->
             renderer.vsync = false
-            val sim = BouncingSquares(squares, width.toFloat(), height.toFloat())
+            val sim = BouncingSquares(squares, width.toFloat(), height.toFloat(), collisions = collisions)
             val dt = 1f / 60f
             val name = renderer.name ?: "unknown"
-            println("BENCH_INFO variant=renderer driver=$name")
+            println("BENCH_INFO variant=renderer driver=$name batched=$batched")
+
+            // Batched path: one SDL_RenderGeometryRaw call per frame with six
+            // vertices (two triangles) per square. The index buffer never
+            // changes, so it is built once.
+            val verticesPerQuad = 6
+            val indexCount = if (batched) squares * verticesPerQuad else 0
+            val xy = if (batched) FloatArray(indexCount * 2) else FloatArray(0)
+            val colors = if (batched) FloatArray(indexCount * 4) else FloatArray(0)
+            val indices = if (batched) IntArray(squares * 6) else IntArray(0)
+            if (batched) {
+                for (i in 0 until squares) {
+                    val base = i * 4
+                    val o = i * 6
+                    indices[o] = base
+                    indices[o + 1] = base + 1
+                    indices[o + 2] = base + 2
+                    indices[o + 3] = base
+                    indices[o + 4] = base + 2
+                    indices[o + 5] = base + 3
+                }
+            }
+
+            fun fillQuads() {
+                var v = 0
+                for (i in 0 until squares) {
+                    val x0 = sim.x[i]
+                    val y0 = sim.y[i]
+                    val x1 = x0 + sim.w[i]
+                    val y1 = y0 + sim.h[i]
+                    val cr = sim.r[i] / 255f
+                    val cg = sim.g[i] / 255f
+                    val cb = sim.b[i] / 255f
+                    // 6 vertices per quad; colors are per-vertex floats.
+                    for (k in 0 until 6) {
+                        val px: Float
+                        val py: Float
+                        when (k) {
+                            0 -> { px = x0; py = y0 }
+                            1 -> { px = x1; py = y0 }
+                            2 -> { px = x1; py = y1 }
+                            3 -> { px = x0; py = y0 }
+                            4 -> { px = x1; py = y1 }
+                            else -> { px = x0; py = y1 }
+                        }
+                        xy[v * 2] = px
+                        xy[v * 2 + 1] = py
+                        colors[v * 4] = cr
+                        colors[v * 4 + 1] = cg
+                        colors[v * 4 + 2] = cb
+                        colors[v * 4 + 3] = 1f
+                        v++
+                    }
+                }
+            }
 
             fun drawFrame() {
                 renderer.setDrawColor(0, 0, 0)
                 renderer.clear()
-                for (i in 0 until squares) {
-                    renderer.setDrawColor(sim.r[i], sim.g[i], sim.b[i])
-                    renderer.fillRect(sim.x[i].toInt(), sim.y[i].toInt(), sim.w[i].toInt(), sim.h[i].toInt())
+                if (batched) {
+                    fillQuads()
+                    renderer.renderGeometryRaw(null, xy, colors, FloatArray(0), indices)
+                } else {
+                    for (i in 0 until squares) {
+                        renderer.setDrawColor(sim.r[i], sim.g[i], sim.b[i])
+                        renderer.fillRect(sim.x[i].toInt(), sim.y[i].toInt(), sim.w[i].toInt(), sim.h[i].toInt())
+                    }
                 }
             }
 
@@ -313,7 +509,16 @@ private fun runRendererBenchmark(squares: Int, frames: Int, warmup: Int, width: 
 
 private const val VERTEX_STRIDE = 24 // position(3) + color(3) floats
 
-private fun runGpuBenchmark(squares: Int, frames: Int, warmup: Int, width: Int, height: Int, verify: Boolean, gpuDriver: String?) {
+private fun runGpuBenchmark(
+    squares: Int,
+    frames: Int,
+    warmup: Int,
+    width: Int,
+    height: Int,
+    verify: Boolean,
+    gpuDriver: String?,
+    collisions: Boolean,
+) {
     if (gpuDriver != null) {
         SDL.setHint("SDL_GPU_DRIVER", gpuDriver)
         println("BENCH_INFO variant=gpu requested_driver=$gpuDriver")
@@ -368,7 +573,7 @@ private fun runGpuBenchmark(squares: Int, frames: Int, warmup: Int, width: Int, 
                         )
                         check(pipeline != null) { "pipeline creation failed: ${SDL.error()}" }
                         pipeline.use { p ->
-                            runGpuLoop(device, window, p, squares, frames, warmup, width, height, verify)
+                            runGpuLoop(device, window, p, squares, frames, warmup, width, height, verify, collisions)
                         }
                     }
                 }
@@ -389,6 +594,7 @@ private fun runGpuLoop(
     width: Int,
     height: Int,
     verify: Boolean,
+    collisions: Boolean,
 ) {
     val verticesPerQuad = 6
     val floatsPerVertex = 6 // position(3) + color(3)
@@ -404,7 +610,7 @@ private fun runGpuLoop(
         check(b != null) { "vertex buffer creation failed: ${SDL.error()}" }
         b
     }
-    val sim = BouncingSquares(squares, width.toFloat(), height.toFloat())
+    val sim = BouncingSquares(squares, width.toFloat(), height.toFloat(), collisions = collisions)
     val dt = 1f / 60f
 
     fun fillVertices() {

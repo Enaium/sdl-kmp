@@ -26,6 +26,7 @@ package cn.enaium.sdl
 
 import kotlinx.cinterop.*
 import sdl3.*
+import platform.posix.memcpy
 import cnames.structs.SDL_Gamepad
 import cnames.structs.SDL_GLContextState
 import cnames.structs.SDL_Joystick
@@ -188,7 +189,7 @@ internal class NativeSDLWindow internal constructor(raw: CPointer<SDL_Window>?) 
     }
 
     override fun flash() {
-        SDL_FlashWindow(check(), SDL_FlashOperation.SDL_FLASH_CANCEL)
+        SDL_FlashWindow(check(), SDL_FlashOperation.SDL_FLASH_BRIEFLY)
     }
 
     override val surface: SDLSurface?
@@ -520,6 +521,52 @@ internal class NativeSDLRenderer internal constructor(raw: CPointer<SDL_Renderer
         SDL_RenderGeometry(check(), texturePtr, vertexArr, vertices.size, indexPtr, indices?.size ?: 0)
     }
 
+    override fun renderGeometryRaw(
+        texture: SDLTexture?,
+        xy: FloatArray,
+        colors: FloatArray,
+        texCoords: FloatArray,
+        indices: IntArray?,
+    ): Boolean {
+        if (xy.size < 2) return true
+        val vertexCount = xy.size / 2
+        val renderer = check()
+        val texturePtr = (texture as? NativeSDLTexture)?.raw
+        return xy.usePinned { xyPinned ->
+            colors.usePinned { colorPinned ->
+                texCoords.usePinned { uvPinned ->
+                    val xyPtr = xyPinned.addressOf(0).reinterpret<FloatVar>()
+                    val colorPtr = if (colors.size >= vertexCount * 4) {
+                        colorPinned.addressOf(0).reinterpret<SDL_FColor>()
+                    } else {
+                        null
+                    }
+                    val uvPtr = if (texCoords.size >= vertexCount * 2) uvPinned.addressOf(0).reinterpret<FloatVar>() else null
+                    if (indices != null && indices.isNotEmpty()) {
+                        indices.usePinned { idxPinned ->
+                            SDL_RenderGeometryRaw(
+                                renderer, texturePtr,
+                                xyPtr, 2 * Int.SIZE_BYTES,
+                                colorPtr, 4 * Int.SIZE_BYTES,
+                                uvPtr, 2 * Int.SIZE_BYTES,
+                                vertexCount,
+                                idxPinned.addressOf(0), indices.size, Int.SIZE_BYTES,
+                            )
+                        }
+                    } else {
+                        SDL_RenderGeometryRaw(
+                            renderer, texturePtr,
+                            xyPtr, 2 * Int.SIZE_BYTES,
+                            colorPtr, 4 * Int.SIZE_BYTES,
+                            uvPtr, 2 * Int.SIZE_BYTES,
+                            vertexCount, null, 0, Int.SIZE_BYTES,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     override fun renderReadPixels(rect: SDLRect?): SDLSurface? {
         val surface = memScoped {
             val r = rect?.let {
@@ -659,7 +706,7 @@ private fun SDL_Event.toSDLEvent(): SDLEvent {
                 deviceId = cdevice.which.toInt(),
                 type = type,
             )
-        else -> SDLEvent.Unknown(timestamp = type.toULong(), type = type)
+        else -> SDLEvent.Unknown(timestamp = common.timestamp, type = type)
     }
 }
 
@@ -669,13 +716,15 @@ private fun SDL_Event.toSDLEvent(): SDLEvent {
 
 internal class NativeSDLEventRaw internal constructor(raw: CPointer<SDL_Event>) : SDLEventRaw {
 
-    private val raw: CPointer<SDL_Event> = raw
+    private var raw: CPointer<SDL_Event>? = raw
 
     override val ptr: Long
-        get() = raw.rawValue.toLong()
+        get() = raw?.rawValue?.toLong() ?: 0L
 
     override fun close() {
-        nativeHeap.free(raw)
+        val event = raw ?: return
+        raw = null
+        nativeHeap.free(event)
     }
 }
 
@@ -890,6 +939,9 @@ internal class NativeSDLTexture internal constructor(
         SDL_UpdateTexture(check(), rectPtr, pixelPtr, pitch)
     }
 
+    private var lockPixels: ByteArray? = null
+    private var lockPtr: CPointer<ByteVar>? = null
+
     override fun lock(rect: SDLRect?): SDLTextureLock? = memScoped {
         val rectPtr = rect?.let {
             val r = alloc<SDL_Rect>()
@@ -905,17 +957,27 @@ internal class NativeSDLTexture internal constructor(
         if (!ok) {
             null
         } else {
-            val size = (if (rect == null) size else SDLFloatPoint(rect.width.toFloat(), rect.height.toFloat()))
-            val bytes = size.x.toInt() * size.y.toInt() * 4
+            val source = pixelPtr.value?.reinterpret<ByteVar>() ?: return@memScoped null
+            val height = rect?.height ?: size.y.toInt()
+            val bytes = pitch.value * height
             val data = ByteArray(bytes)
-            val source = pixelPtr.value ?: return@memScoped null
-            copyBytes(data, 0, source, bytes)
+            if (bytes > 0) copyBytes(data, 0, source, bytes)
+            lockPixels = data
+            lockPtr = source
             SDLTextureLock(data, pitch.value)
         }
     }
 
     override fun unlock() {
-        SDL_UnlockTexture(check())
+        val tex = check()
+        val data = lockPixels
+        val target = lockPtr
+        lockPixels = null
+        lockPtr = null
+        if (data != null && target != null && data.isNotEmpty()) {
+            data.usePinned { pinned -> memcpy(target, pinned.addressOf(0), data.size.convert()) }
+        }
+        SDL_UnlockTexture(tex)
     }
 
     override fun close() {
@@ -957,21 +1019,42 @@ internal class NativeSDLSurface internal constructor(
     override val pitch: Int
         get() = check().pointed.pitch
 
+    private var lockedPixels: ByteArray? = null
+
     override val pixels: ByteArray
-        get() {
-            val bytes = pitch * height
-            val out = ByteArray(bytes)
-            copyBytes(out, 0, check().pointed.pixels, bytes)
-            return out
+        get() = lockedPixels ?: ByteArray(pitch * height).also { out ->
+            copyBytes(out, 0, check().pointed.pixels, out.size)
+            lockedPixels = out
         }
 
-    override fun lock(): Boolean = SDL_LockSurface(check())
+    override fun lock(): Boolean {
+        val ok = SDL_LockSurface(check())
+        if (ok) lockedPixels = null
+        return ok
+    }
 
     override fun unlock() {
-        SDL_UnlockSurface(check())
+        val surface = check()
+        val data = lockedPixels
+        lockedPixels = null
+        if (data != null && surface.pointed.pixels != null) {
+            val count = minOf(data.size, pitch * height)
+            if (count > 0) {
+                data.usePinned { pinned -> memcpy(surface.pointed.pixels, pinned.addressOf(0), count.convert()) }
+            }
+        }
+        SDL_UnlockSurface(surface)
     }
 
     override fun fillRect(rect: SDLRect?, color: SDLColor): Boolean = memScoped {
+        val surface = check()
+        val pixel = SDL_MapSurfaceRGBA(
+            surface,
+            color.r.toUByte(),
+            color.g.toUByte(),
+            color.b.toUByte(),
+            color.a.toUByte(),
+        )
         val rectPtr = rect?.let {
             val r = alloc<SDL_Rect>()
             r.x = it.x
@@ -980,11 +1063,19 @@ internal class NativeSDLSurface internal constructor(
             r.h = it.height
             r.ptr
         }
-        SDL_FillSurfaceRect(check(), rectPtr, color.toUInt())
+        SDL_FillSurfaceRect(surface, rectPtr, pixel)
     }
 
     override fun fillRects(rects: List<SDLRect>, color: SDLColor): Boolean = memScoped {
         if (rects.isEmpty()) return true
+        val surface = check()
+        val pixel = SDL_MapSurfaceRGBA(
+            surface,
+            color.r.toUByte(),
+            color.g.toUByte(),
+            color.b.toUByte(),
+            color.a.toUByte(),
+        )
         val arr = allocArray<SDL_Rect>(rects.size)
         for (i in rects.indices) {
             arr[i].x = rects[i].x
@@ -992,7 +1083,7 @@ internal class NativeSDLSurface internal constructor(
             arr[i].w = rects[i].width
             arr[i].h = rects[i].height
         }
-        SDL_FillSurfaceRects(check(), arr, rects.size, color.toUInt())
+        SDL_FillSurfaceRects(surface, arr, rects.size, pixel)
     }
 
     override fun blit(src: SDLRect?, dst: SDLSurface, dstRect: SDLRect?): Boolean = memScoped {
@@ -1092,7 +1183,7 @@ internal class NativeSDLAudioDevice internal constructor(
             )
         }
 
-    override val isRecording: Boolean get() = recording
+    override val isRecording: Boolean get() = !SDL_IsAudioDevicePlayback(deviceId.toUInt())
 
     override fun bindStream(stream: SDLAudioStream): Boolean {
         val native = stream as? NativeSDLAudioStream
@@ -1114,7 +1205,7 @@ internal class NativeSDLAudioDevice internal constructor(
 
     override fun resume() {
         if (SDL_AudioDevicePaused(deviceId.toUInt())) {
-            SDL_PauseAudioDevice(deviceId.toUInt())
+            SDL_ResumeAudioDevice(deviceId.toUInt())
         }
     }
 
@@ -1381,8 +1472,14 @@ internal class NativeSDLGamepad internal constructor(
 // Event watch / dialog callbacks
 // =========================================================================
 
-private val eventWatchCallbacks = kotlin.collections.mutableMapOf<Long, (SDLEventRaw) -> Boolean>()
-private val eventWatchHolders = kotlin.collections.mutableMapOf<Long, CPointer<LongVar>>()
+// SDL invokes these callbacks from its own threads while the main thread
+// mutates the registries, so they are copy-on-write immutable snapshots
+// instead of mutable maps.
+@kotlin.concurrent.Volatile
+private var eventWatchCallbacks: Map<Long, (SDLEventRaw) -> Boolean> = emptyMap()
+
+@kotlin.concurrent.Volatile
+private var eventWatchHolders: Map<Long, CPointer<LongVar>> = emptyMap()
 private val eventWatchNextId = kotlin.concurrent.AtomicLong(0)
 
 private class NativeBorrowedEventRaw internal constructor(raw: CPointer<SDL_Event>) : SDLEventRaw {
@@ -1408,13 +1505,41 @@ private fun nativeEventWatch(userdata: COpaquePointer?, event: CPointer<SDL_Even
     }
 }
 
-private val dialogCallbacks = kotlin.collections.mutableMapOf<Long, (List<String>) -> Unit>()
-private val dialogHolders = kotlin.collections.mutableMapOf<Long, CPointer<LongVar>>()
+@kotlin.concurrent.Volatile
+private var dialogCallbacks: Map<Long, (List<String>) -> Unit> = emptyMap()
+
+@kotlin.concurrent.Volatile
+private var dialogHolders: Map<Long, CPointer<LongVar>> = emptyMap()
+
+@kotlin.concurrent.Volatile
+private var dialogFilters: Map<Long, CPointer<SDL_DialogFileFilter>> = emptyMap()
+
+@kotlin.concurrent.Volatile
+private var dialogFilterStrings: Map<Long, List<CPointer<ByteVar>>> = emptyMap()
 private val dialogNextId = kotlin.concurrent.AtomicLong(0)
+
+private fun String.toNativeHeapString(): CPointer<ByteVar> {
+    val bytes = encodeToByteArray()
+    val ptr = nativeHeap.allocArray<ByteVar>(bytes.size + 1)
+    for (i in bytes.indices) ptr[i] = bytes[i]
+    ptr[bytes.size] = 0
+    return ptr
+}
 
 private fun nativeDialogCallback(userdata: COpaquePointer?, filelist: CPointer<CPointerVar<ByteVar>>?, filter: Int) {
     val id = userdata?.reinterpret<LongVar>()?.pointed?.value ?: return
-    val callback = dialogCallbacks.remove(id) ?: return
+    val callback = dialogCallbacks[id]
+    dialogCallbacks = dialogCallbacks - id
+    val holder = dialogHolders[id]
+    dialogHolders = dialogHolders - id
+    val filters = dialogFilters[id]
+    dialogFilters = dialogFilters - id
+    val strings = dialogFilterStrings[id]
+    dialogFilterStrings = dialogFilterStrings - id
+    if (holder != null) nativeHeap.free(holder)
+    if (filters != null) nativeHeap.free(filters)
+    strings?.forEach { nativeHeap.free(it) }
+    if (callback == null) return
     val files = if (filelist == null) {
         emptyList()
     } else {
@@ -1427,7 +1552,11 @@ private fun nativeDialogCallback(userdata: COpaquePointer?, filelist: CPointer<C
         }
         result
     }
-    callback(files)
+    try {
+        callback(files)
+    } catch (t: Throwable) {
+        // Never let an exception escape into SDL's C frame.
+    }
 }
 
 // =========================================================================
@@ -1553,7 +1682,12 @@ actual object SDL {
 
     actual fun getHint(name: String): String? = SDL_GetHint(name)?.toKString()
 
-    actual fun getClipboardText(): String? = SDL_GetClipboardText()?.toKString()
+    actual fun getClipboardText(): String? {
+        val ptr = SDL_GetClipboardText() ?: return null
+        val text = ptr.toKString()
+        SDL_free(ptr)
+        return text
+    }
 
     actual fun setClipboardText(text: String): Boolean = SDL_SetClipboardText(text)
 
@@ -1777,7 +1911,7 @@ actual object SDL {
 
     actual fun resumeAudioDevice(deviceId: Int) {
         if (SDL_AudioDevicePaused(deviceId.toUInt())) {
-            SDL_PauseAudioDevice(deviceId.toUInt())
+            SDL_ResumeAudioDevice(deviceId.toUInt())
         }
     }
 
@@ -1850,9 +1984,9 @@ actual object SDL {
 
     actual fun addEventWatch(filter: (SDLEventRaw) -> Boolean): Boolean {
         val id = eventWatchNextId.getAndIncrement()
-        eventWatchCallbacks[id] = filter
+        eventWatchCallbacks = eventWatchCallbacks + (id to filter)
         val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-        eventWatchHolders[id] = holder.ptr
+        eventWatchHolders = eventWatchHolders + (id to holder.ptr)
         SDL_AddEventWatch(staticCFunction(::nativeEventWatch), holder.ptr)
         return true
     }
@@ -1860,8 +1994,9 @@ actual object SDL {
     actual fun removeEventWatch(filter: (SDLEventRaw) -> Boolean) {
         val id = eventWatchCallbacks.entries.firstOrNull { it.value === filter }?.key
         if (id == null) return
-        eventWatchCallbacks.remove(id)
-        val holder = eventWatchHolders.remove(id) ?: return
+        eventWatchCallbacks = eventWatchCallbacks - id
+        val holder = eventWatchHolders[id] ?: return
+        eventWatchHolders = eventWatchHolders - id
         SDL_RemoveEventWatch(staticCFunction(::nativeEventWatch), holder)
         nativeHeap.free(holder)
     }
@@ -1915,24 +2050,36 @@ actual object SDL {
         callback: (List<String>) -> Unit,
     ) {
         val id = dialogNextId.getAndIncrement()
-        dialogCallbacks[id] = callback
+        dialogCallbacks = dialogCallbacks + (id to callback)
         val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-        dialogHolders[id] = holder.ptr
+        dialogHolders = dialogHolders + (id to holder.ptr)
+        val filterArr = if (filters.isEmpty()) {
+            null
+        } else {
+            nativeHeap.allocArray<SDL_DialogFileFilter>(filters.size).also { arr ->
+                val strings = mutableListOf<CPointer<ByteVar>>()
+                for (i in filters.indices) {
+                    val name = filters[i].name.toNativeHeapString()
+                    val pattern = filters[i].pattern.toNativeHeapString()
+                    strings.add(name)
+                    strings.add(pattern)
+                    arr[i].name = name
+                    arr[i].pattern = pattern
+                }
+                dialogFilters = dialogFilters + (id to arr)
+                dialogFilterStrings = dialogFilterStrings + (id to strings)
+            }
+        }
         val window = windowId?.let { SDL_GetWindowFromID(it.toUInt()) }
-        memScoped {
-            val filterArr = allocArray<SDL_DialogFileFilter>(filters.size)
-            for (i in filters.indices) {
-                filterArr[i].name = filters[i].name.cstr.ptr
-                filterArr[i].pattern = filters[i].pattern.cstr.ptr
-            }
-            when (type) {
-                0 ->
-                    SDL_ShowOpenFileDialog(staticCFunction(::nativeDialogCallback), holder.ptr, window, filterArr, filters.size, defaultLocation, allowMultiple)
-                1 ->
-                    SDL_ShowSaveFileDialog(staticCFunction(::nativeDialogCallback), holder.ptr, window, filterArr, filters.size, defaultLocation)
-                else ->
-                    SDL_ShowOpenFolderDialog(staticCFunction(::nativeDialogCallback), holder.ptr, window, defaultLocation, allowMultiple)
-            }
+        // SDL requires the filters to stay valid until the callback runs, so
+        // they live on the native heap and are freed there.
+        when (type) {
+            0 ->
+                SDL_ShowOpenFileDialog(staticCFunction(::nativeDialogCallback), holder.ptr, window, filterArr, filters.size, defaultLocation, allowMultiple)
+            1 ->
+                SDL_ShowSaveFileDialog(staticCFunction(::nativeDialogCallback), holder.ptr, window, filterArr, filters.size, defaultLocation)
+            else ->
+                SDL_ShowOpenFolderDialog(staticCFunction(::nativeDialogCallback), holder.ptr, window, defaultLocation, allowMultiple)
         }
     }
 
@@ -2049,10 +2196,9 @@ actual object SDL {
 
     actual val basePath: String?
         get() {
+            // SDL caches this string and frees it in SDL_Quit; it is not caller-owned.
             val ptr = SDL_GetBasePath() ?: return null
-            val s = ptr.toKString()
-            SDL_free(ptr)
-            return s
+            return ptr.toKString()
         }
 
     actual fun getPrefPath(orgName: String, appName: String): String? {
@@ -2063,10 +2209,9 @@ actual object SDL {
     }
 
     actual fun getUserFolder(folder: Int): String? {
+        // SDL caches this string and frees it in SDL_Quit; it is not caller-owned.
         val ptr = SDL_GetUserFolder(folderOf(folder)) ?: return null
-        val s = ptr.toKString()
-        SDL_free(ptr)
-        return s
+        return ptr.toKString()
     }
 
     actual fun createDirectory(path: String): Boolean = SDL_CreateDirectory(path)
