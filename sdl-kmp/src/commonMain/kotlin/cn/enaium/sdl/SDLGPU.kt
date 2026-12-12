@@ -329,7 +329,12 @@ data class SDLGPUGraphicsPipelineCreateInfo(
     val targetDescriptions: List<SDLGPUColorTargetDescription>,
 )
 
-/** Describes a texture to [SDLGPUDevice.createTexture]. */
+/**
+ * Describes a texture to [SDLGPUDevice.createTexture].
+ *
+ * [format] is an [SDLGPUTextureFormat] value (not an SDL pixel format), like
+ * the format reported by [SDLGPUDevice.getWindowFormat].
+ */
 data class SDLGPUTextureCreateInfo(
     val type: Int = SDLGPUTextureType.D2D,
     val format: Int,
@@ -709,6 +714,36 @@ interface SDLGPUDevice : AutoCloseable {
 object SDLGPUShaderStage {
     const val VERTEX = 0
     const val FRAGMENT = 1
+}
+
+/**
+ * macOS does not search Homebrew's library directory, and SDL only tries the
+ * bare `libvulkan*.dylib` names when it loads the Vulkan loader. Selecting the
+ * Vulkan GPU driver therefore fails with "SDL_HINT_GPU_DRIVER vulkan
+ * unsupported!" even though the backend is built in and MoltenVK is installed.
+ * Retry with the common loader locations when the caller did not point SDL at
+ * one explicitly.
+ */
+private val macVulkanLoaders = listOf(
+    "/opt/homebrew/lib/libvulkan.1.dylib",
+    "/opt/homebrew/lib/libvulkan.dylib",
+    "/usr/local/lib/libvulkan.1.dylib",
+    "/usr/local/lib/libvulkan.dylib",
+)
+
+internal fun createGpuDeviceWithVulkanLoaderFallback(
+    isMacOs: Boolean,
+    create: () -> SDLGPUDevice?,
+): SDLGPUDevice? {
+    val device = create()
+    if (device != null || !isMacOs) return device
+    if (!SDL.getHint("SDL_GPU_DRIVER").orEmpty().equals("vulkan", ignoreCase = true)) return null
+    if (SDL.getHint("SDL_VULKAN_LIBRARY") != null) return null
+    for (path in macVulkanLoaders) {
+        SDL.setHint("SDL_VULKAN_LIBRARY", path)
+        create()?.let { return it }
+    }
+    return null
 }
 
 /** SDL3 GPU API. */

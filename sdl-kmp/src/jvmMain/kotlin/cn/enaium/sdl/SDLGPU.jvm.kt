@@ -719,9 +719,12 @@ actual object SDLGPU {
         // bundled SDL builds reject it; pass the formats we support explicitly.
         val formats = SDLGPUShaderFormat.SPIRV or SDLGPUShaderFormat.MSL or
             SDLGPUShaderFormat.DXIL or SDLGPUShaderFormat.DXBC or SDLGPUShaderFormat.METALLIB
-        val device = Jni.gpuCreateDevice(formats, debugMode)
-        if (device == 0L) return null
-        return JvmSDLGPUDevice(device)
+        return createGpuDeviceWithVulkanLoaderFallback(
+            System.getProperty("os.name").orEmpty().startsWith("Mac"),
+        ) {
+            val device = Jni.gpuCreateDevice(formats, debugMode)
+            if (device == 0L) null else JvmSDLGPUDevice(device)
+        }
     }
 
     actual val drivers: List<String>

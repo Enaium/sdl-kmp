@@ -70,6 +70,7 @@ fun runBenchmarks(args: Array<String>) {
     var height = 720
     var verify = false
     var shot: String? = null
+    var gpuDriver: String? = null
 
     var i = 0
     while (i < args.size) {
@@ -82,6 +83,7 @@ fun runBenchmarks(args: Array<String>) {
             "-height" -> height = args[++i].toInt()
             "-verify" -> verify = true
             "-shot" -> shot = args[++i]
+            "-gpu-driver" -> gpuDriver = args[++i]
             else -> error("unknown argument ${args[i]}")
         }
         i++
@@ -98,7 +100,7 @@ fun runBenchmarks(args: Array<String>) {
             runRendererBenchmark(squares, frames, warmup, width, height, verify, shot)
         }
         if (variant == "all" || variant == "gpu") {
-            runGpuBenchmark(squares, frames, warmup, width, height, verify)
+            runGpuBenchmark(squares, frames, warmup, width, height, verify, gpuDriver)
         }
     } finally {
         SDL.quit()
@@ -311,7 +313,11 @@ private fun runRendererBenchmark(squares: Int, frames: Int, warmup: Int, width: 
 
 private const val VERTEX_STRIDE = 24 // position(3) + color(3) floats
 
-private fun runGpuBenchmark(squares: Int, frames: Int, warmup: Int, width: Int, height: Int, verify: Boolean) {
+private fun runGpuBenchmark(squares: Int, frames: Int, warmup: Int, width: Int, height: Int, verify: Boolean, gpuDriver: String?) {
+    if (gpuDriver != null) {
+        SDL.setHint("SDL_GPU_DRIVER", gpuDriver)
+        println("BENCH_INFO variant=gpu requested_driver=$gpuDriver")
+    }
     val device = SDLGPU.createDevice()
     if (device == null) {
         println("BENCH_SKIP variant=gpu reason=no-gpu-device error=${SDL.error()}")
@@ -564,7 +570,7 @@ private fun runGpuLoop(
         val offscreen = device.createTexture(
             cn.enaium.sdl.SDLGPUTextureCreateInfo(
                 type = cn.enaium.sdl.SDLGPUTextureType.D2D,
-                format = SDLPixelFormat.RGBA8888,
+                format = cn.enaium.sdl.SDLGPUTextureFormat.R8G8B8A8_UNORM,
                 usage = cn.enaium.sdl.SDLGPUTextureUsage.COLOR_TARGET,
                 width = vw,
                 height = vh,

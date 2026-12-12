@@ -325,6 +325,16 @@ against the JVM (JNI) bindings.
 #          -width/-height, -verify (read the frame back), -shot <file.bmp>
 ```
 
+On macOS, selecting the Vulkan driver (`-gpu-driver vulkan`) needs a Vulkan
+loader, and SDL only searches dyld's default paths. When the loader is not
+found, the bindings retry the common Homebrew locations (`/opt/homebrew/lib`,
+`/usr/local/lib`) before giving up, so `SDL_HINT_GPU_DRIVER=vulkan` works out
+of the box there; installations elsewhere can point SDL at the loader with
+`SDL_VULKAN_LIBRARY`.
+
+`SDLGPUTextureCreateInfo.format` (and render-pass color targets) take an
+`SDLGPUTextureFormat` value, not an SDL pixel format.
+
 macOS arm64, 5000 squares, 1280x720, 1000 frames (Metal), per-frame CPU time:
 
 | variant | Kotlin/Native release | JVM |

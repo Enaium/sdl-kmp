@@ -20,7 +20,7 @@
  * SOFTWARE.
  */
 
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlin.experimental.ExperimentalNativeApi::class)
 
 package cn.enaium.sdl
 
@@ -38,6 +38,8 @@ import cnames.structs.SDL_GPUTexture
 import cnames.structs.SDL_GPUTransferBuffer
 import cnames.structs.SDL_Window
 import kotlinx.cinterop.*
+import kotlin.native.OsFamily
+import kotlin.native.Platform
 import platform.posix.memcpy
 import sdl3.*
 
@@ -1139,8 +1141,9 @@ actual object SDLGPU {
         val formats = SDLGPUShaderFormat.SPIRV.toUInt() or SDLGPUShaderFormat.MSL.toUInt() or
             SDLGPUShaderFormat.DXIL.toUInt() or SDLGPUShaderFormat.DXBC.toUInt() or
             SDLGPUShaderFormat.METALLIB.toUInt()
-        val device = SDL_CreateGPUDevice(formats, debugMode, null as String?) ?: return null
-        return NativeSDLGPUDevice(device)
+        return createGpuDeviceWithVulkanLoaderFallback(Platform.osFamily == OsFamily.MACOSX) {
+            SDL_CreateGPUDevice(formats, debugMode, null as String?)?.let { NativeSDLGPUDevice(it) }
+        }
     }
 
     actual val drivers: List<String>
