@@ -91,12 +91,14 @@ int sdl_kmp_WasInit(int flags) { return SDL_WasInit(flags); }
 void sdl_kmp_Quit(void) { SDL_Quit(); }
 const char *sdl_kmp_GetError(void) { return SDL_GetError(); }
 void sdl_kmp_ClearError(void) { SDL_ClearError(); }
-int sdl_kmp_SetError(const char *msg) { return SDL_SetError("%s", msg); }
+int sdl_kmp_SetError(const char *msg) { SDL_SetError("%s", msg); return 1; }
 
 int sdl_kmp_GetVersion(void) { return SDL_GetVersion(); }
 const char *sdl_kmp_GetRevision(void) { return SDL_GetRevision(); }
 
-unsigned int sdl_kmp_GetTicks(void) { return SDL_GetTicks(); }
+unsigned int sdl_kmp_GetTicks(void) { return (unsigned int)SDL_GetTicks(); }
+int sdl_kmp_GetTicksHi(void) { return (int)(SDL_GetTicks() >> 32); }
+int sdl_kmp_GetTicksLo(void) { return (int)(SDL_GetTicks() & 0xFFFFFFFFu); }
 int sdl_kmp_PerfCounterHi(void) { return (int)(SDL_GetPerformanceCounter() >> 32); }
 int sdl_kmp_PerfCounterLo(void) { return (int)(SDL_GetPerformanceCounter() & 0xFFFFFFFFu); }
 int sdl_kmp_PerfFreqHi(void) { return (int)(SDL_GetPerformanceFrequency() >> 32); }
@@ -145,12 +147,14 @@ unsigned int sdl_kmp_GetWindowID(int window) { return SDL_GetWindowID((SDL_Windo
 const char *sdl_kmp_GetWindowTitle(int window) { return SDL_GetWindowTitle((SDL_Window *)(intptr_t)window); }
 void sdl_kmp_SetWindowTitle(int window, const char *title) { SDL_SetWindowTitle((SDL_Window *)(intptr_t)window, title); }
 
-void sdl_kmp_GetWindowSize(int window, int *w, int *h) { SDL_GetWindowSize((SDL_Window *)(intptr_t)window, w, h); }
+void sdl_kmp_GetWindowSize(int window, int *w, int *h) { *w = *h = 0; SDL_GetWindowSize((SDL_Window *)(intptr_t)window, w, h); }
 void sdl_kmp_SetWindowSize(int window, int w, int h) { SDL_SetWindowSize((SDL_Window *)(intptr_t)window, w, h); }
-void sdl_kmp_GetWindowPosition(int window, int *x, int *y) { SDL_GetWindowPosition((SDL_Window *)(intptr_t)window, x, y); }
+void sdl_kmp_GetWindowPosition(int window, int *x, int *y) { *x = *y = 0; SDL_GetWindowPosition((SDL_Window *)(intptr_t)window, x, y); }
 void sdl_kmp_SetWindowPosition(int window, int x, int y) { SDL_SetWindowPosition((SDL_Window *)(intptr_t)window, x, y); }
-void sdl_kmp_GetWindowSizeInPixels(int window, int *w, int *h) { SDL_GetWindowSizeInPixels((SDL_Window *)(intptr_t)window, w, h); }
+void sdl_kmp_GetWindowSizeInPixels(int window, int *w, int *h) { *w = *h = 0; SDL_GetWindowSizeInPixels((SDL_Window *)(intptr_t)window, w, h); }
 unsigned int sdl_kmp_GetWindowFlags(int window) { return (unsigned int)SDL_GetWindowFlags((SDL_Window *)(intptr_t)window); }
+int sdl_kmp_GetWindowFlagsLo(int window) { return (int)(SDL_GetWindowFlags((SDL_Window *)(intptr_t)window) & 0xFFFFFFFFu); }
+int sdl_kmp_GetWindowFlagsHi(int window) { return (int)(SDL_GetWindowFlags((SDL_Window *)(intptr_t)window) >> 32); }
 int sdl_kmp_GetDisplayForWindow(int window) { return SDL_GetDisplayForWindow((SDL_Window *)(intptr_t)window); }
 float sdl_kmp_GetWindowOpacity(int window) { return SDL_GetWindowOpacity((SDL_Window *)(intptr_t)window); }
 int sdl_kmp_SetWindowOpacity(int window, float opacity) { return SDL_SetWindowOpacity((SDL_Window *)(intptr_t)window, opacity); }
@@ -167,11 +171,11 @@ int sdl_kmp_SetWindowKeyboardGrab(int window, int grabbed) { return SDL_SetWindo
 int sdl_kmp_GetWindowRelativeMouseMode(int window) { return SDL_GetWindowRelativeMouseMode((SDL_Window *)(intptr_t)window); }
 int sdl_kmp_SetWindowRelativeMouseMode(int window, int enabled) { return SDL_SetWindowRelativeMouseMode((SDL_Window *)(intptr_t)window, enabled); }
 
-void sdl_kmp_GetWindowMinimumSize(int window, int *w, int *h) { SDL_GetWindowMinimumSize((SDL_Window *)(intptr_t)window, w, h); }
+void sdl_kmp_GetWindowMinimumSize(int window, int *w, int *h) { *w = *h = 0; SDL_GetWindowMinimumSize((SDL_Window *)(intptr_t)window, w, h); }
 int sdl_kmp_SetWindowMinimumSize(int window, int w, int h) { return SDL_SetWindowMinimumSize((SDL_Window *)(intptr_t)window, w, h); }
-void sdl_kmp_GetWindowMaximumSize(int window, int *w, int *h) { SDL_GetWindowMaximumSize((SDL_Window *)(intptr_t)window, w, h); }
+void sdl_kmp_GetWindowMaximumSize(int window, int *w, int *h) { *w = *h = 0; SDL_GetWindowMaximumSize((SDL_Window *)(intptr_t)window, w, h); }
 int sdl_kmp_SetWindowMaximumSize(int window, int w, int h) { return SDL_SetWindowMaximumSize((SDL_Window *)(intptr_t)window, w, h); }
-int sdl_kmp_GetWindowAspectRatio(int window, float *min, float *max) { return SDL_GetWindowAspectRatio((SDL_Window *)(intptr_t)window, min, max); }
+int sdl_kmp_GetWindowAspectRatio(int window, float *min, float *max) { *min = *max = 0; return SDL_GetWindowAspectRatio((SDL_Window *)(intptr_t)window, min, max); }
 int sdl_kmp_SetWindowAspectRatio(int window, float min, float max) { return SDL_SetWindowAspectRatio((SDL_Window *)(intptr_t)window, min, max); }
 
 void sdl_kmp_ShowWindow(int window) { SDL_ShowWindow((SDL_Window *)(intptr_t)window); }
@@ -188,6 +192,16 @@ int sdl_kmp_SetWindowIcon(int window, int icon_surface)
     return SDL_SetWindowIcon((SDL_Window *)(intptr_t)window, (SDL_Surface *)(intptr_t)icon_surface);
 }
 int sdl_kmp_GetWindowFromID(unsigned int windowID) { return (int)(intptr_t)SDL_GetWindowFromID(windowID); }
+int sdl_kmp_GetKeyboardFocusWindowID(void)
+{
+    SDL_Window *w = SDL_GetKeyboardFocus();
+    return w ? (int)SDL_GetWindowID(w) : 0;
+}
+int sdl_kmp_GetMouseFocusWindowID(void)
+{
+    SDL_Window *w = SDL_GetMouseFocus();
+    return w ? (int)SDL_GetWindowID(w) : 0;
+}
 
 /* =========================================================================
  * Displays
@@ -223,6 +237,7 @@ void sdl_kmp_GetDisplayUsableBounds(int index, int *x, int *y, int *w, int *h)
 
 int sdl_kmp_GetDisplayCurrentMode(int index, int *format, int *w, int *h, float *refresh, float *density)
 {
+    *format = *w = *h = 0; *refresh = *density = 0;
     if (index < 0 || index >= g_display_count) return 0;
     const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(g_displays[index]);
     if (!m) return 0;
@@ -232,6 +247,7 @@ int sdl_kmp_GetDisplayCurrentMode(int index, int *format, int *w, int *h, float 
 
 int sdl_kmp_GetDisplayDesktopMode(int index, int *format, int *w, int *h, float *refresh, float *density)
 {
+    *format = *w = *h = 0; *refresh = *density = 0;
     if (index < 0 || index >= g_display_count) return 0;
     const SDL_DisplayMode *m = SDL_GetDesktopDisplayMode(g_displays[index]);
     if (!m) return 0;
@@ -253,23 +269,24 @@ int sdl_kmp_CreateRenderer(int window, const char *name)
 const char *sdl_kmp_GetRendererName(int renderer) { return SDL_GetRendererName((SDL_Renderer *)(intptr_t)renderer); }
 void sdl_kmp_DestroyRenderer(int renderer) { SDL_DestroyRenderer((SDL_Renderer *)(intptr_t)renderer); }
 
-void sdl_kmp_GetRenderDrawColor(int renderer, int *r, int *g, int *b, int *a)
+void sdl_kmp_GetRenderDrawColor(int renderer, unsigned char *r, unsigned char *g, unsigned char *b, unsigned char *a)
 {
-    Uint8 cr, cg, cb, ca;
-    if (!SDL_GetRenderDrawColor((SDL_Renderer *)(intptr_t)renderer, &cr, &cg, &cb, &ca)) { *r = *g = *b = *a = 0; return; }
+    Uint8 cr = 0, cg = 0, cb = 0, ca = 0;
+    SDL_GetRenderDrawColor((SDL_Renderer *)(intptr_t)renderer, &cr, &cg, &cb, &ca);
     *r = cr; *g = cg; *b = cb; *a = ca;
 }
 int sdl_kmp_SetRenderDrawColor(int renderer, int r, int g, int b, int a)
 { return SDL_SetRenderDrawColor((SDL_Renderer *)(intptr_t)renderer, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a); }
 
-int sdl_kmp_GetRenderOutputSize(int renderer, int *w, int *h) { return SDL_GetRenderOutputSize((SDL_Renderer *)(intptr_t)renderer, w, h); }
-int sdl_kmp_GetCurrentRenderOutputSize(int renderer, int *w, int *h) { return SDL_GetCurrentRenderOutputSize((SDL_Renderer *)(intptr_t)renderer, w, h); }
+int sdl_kmp_GetRenderOutputSize(int renderer, int *w, int *h) { *w = *h = 0; return SDL_GetRenderOutputSize((SDL_Renderer *)(intptr_t)renderer, w, h); }
+int sdl_kmp_GetCurrentRenderOutputSize(int renderer, int *w, int *h) { *w = *h = 0; return SDL_GetCurrentRenderOutputSize((SDL_Renderer *)(intptr_t)renderer, w, h); }
 
 int sdl_kmp_GetRenderViewport(int renderer, int *x, int *y, int *w, int *h)
 {
+    *x = *y = *w = *h = 0;
     SDL_Rect r;
     int ok = SDL_GetRenderViewport((SDL_Renderer *)(intptr_t)renderer, &r);
-    if (!ok) { *x = *y = *w = *h = 0; return 0; }
+    if (!ok) return 0;
     *x = r.x; *y = r.y; *w = r.w; *h = r.h;
     return 1;
 }
@@ -282,10 +299,12 @@ void sdl_kmp_SetRenderViewportNull(int renderer) { SDL_SetRenderViewport((SDL_Re
 
 int sdl_kmp_GetRenderClipRect(int renderer, int *x, int *y, int *w, int *h)
 {
-    SDL_Rect r;
-    int ok = SDL_GetRenderClipRect((SDL_Renderer *)(intptr_t)renderer, &r);
-    if (!ok) { *x = *y = *w = *h = 0; return 0; }
-    *x = r.x; *y = r.y; *w = r.w; *h = r.h;
+    *x = *y = *w = *h = 0;
+    SDL_Renderer *r = (SDL_Renderer *)(intptr_t)renderer;
+    if (!r || !SDL_RenderClipEnabled(r)) return 0;
+    SDL_Rect rect;
+    if (!SDL_GetRenderClipRect(r, &rect)) return 0;
+    *x = rect.x; *y = rect.y; *w = rect.w; *h = rect.h;
     return 1;
 }
 void sdl_kmp_SetRenderClipRect(int renderer, int x, int y, int w, int h)
@@ -295,7 +314,7 @@ void sdl_kmp_SetRenderClipRect(int renderer, int x, int y, int w, int h)
 }
 void sdl_kmp_SetRenderClipRectNull(int renderer) { SDL_SetRenderClipRect((SDL_Renderer *)(intptr_t)renderer, NULL); }
 
-void sdl_kmp_GetRenderScale(int renderer, float *sx, float *sy) { SDL_GetRenderScale((SDL_Renderer *)(intptr_t)renderer, sx, sy); }
+void sdl_kmp_GetRenderScale(int renderer, float *sx, float *sy) { *sx = *sy = 0; SDL_GetRenderScale((SDL_Renderer *)(intptr_t)renderer, sx, sy); }
 void sdl_kmp_SetRenderScale(int renderer, float sx, float sy) { SDL_SetRenderScale((SDL_Renderer *)(intptr_t)renderer, sx, sy); }
 int sdl_kmp_GetRenderDrawBlendMode(int renderer)
 {
@@ -397,9 +416,10 @@ int sdl_kmp_SetRenderLogicalPresentation(int renderer, int w, int h, int mode)
 
 int sdl_kmp_GetRenderLogicalPresentationRect(int renderer, float *x, float *y, float *w, float *h)
 {
+    *x = *y = *w = *h = 0;
     SDL_FRect r;
     int ok = SDL_GetRenderLogicalPresentationRect((SDL_Renderer *)(intptr_t)renderer, &r);
-    if (!ok) { *x = *y = *w = *h = 0; return 0; }
+    if (!ok) return 0;
     *x = r.x; *y = r.y; *w = r.w; *h = r.h;
     return 1;
 }
@@ -418,12 +438,12 @@ int sdl_kmp_GetTextureAccess(int texture)
     SDL_PropertiesID props = SDL_GetTextureProperties((SDL_Texture *)(intptr_t)texture);
     return (int)SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
 }
-void sdl_kmp_GetTextureSize(int texture, float *w, float *h) { SDL_GetTextureSize((SDL_Texture *)(intptr_t)texture, w, h); }
+void sdl_kmp_GetTextureSize(int texture, float *w, float *h) { *w = *h = 0; SDL_GetTextureSize((SDL_Texture *)(intptr_t)texture, w, h); }
 
-void sdl_kmp_GetTextureColorMod(int texture, int *r, int *g, int *b)
+void sdl_kmp_GetTextureColorMod(int texture, unsigned char *r, unsigned char *g, unsigned char *b)
 {
-    Uint8 cr, cg, cb;
-    if (!SDL_GetTextureColorMod((SDL_Texture *)(intptr_t)texture, &cr, &cg, &cb)) { *r = *g = *b = 255; return; }
+    Uint8 cr = 255, cg = 255, cb = 255;
+    SDL_GetTextureColorMod((SDL_Texture *)(intptr_t)texture, &cr, &cg, &cb);
     *r = cr; *g = cg; *b = cb;
 }
 int sdl_kmp_SetTextureColorMod(int texture, int r, int g, int b)
@@ -479,9 +499,9 @@ int sdl_kmp_MapRGB(int format, int r, int g, int b)
 { return (int)SDL_MapRGB(SDL_GetPixelFormatDetails((SDL_PixelFormat)format), NULL, (Uint8)r, (Uint8)g, (Uint8)b); }
 int sdl_kmp_MapRGBA(int format, int r, int g, int b, int a)
 { return (int)SDL_MapRGBA(SDL_GetPixelFormatDetails((SDL_PixelFormat)format), NULL, (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a); }
-void sdl_kmp_GetRGBA(int format, unsigned int pixel, int *r, int *g, int *b, int *a)
+void sdl_kmp_GetRGBA(int format, unsigned int pixel, unsigned char *r, unsigned char *g, unsigned char *b, unsigned char *a)
 {
-    Uint8 cr, cg, cb, ca;
+    Uint8 cr = 0, cg = 0, cb = 0, ca = 0;
     SDL_GetRGBA(pixel, SDL_GetPixelFormatDetails((SDL_PixelFormat)format), NULL, &cr, &cg, &cb, &ca);
     *r = cr; *g = cg; *b = cb; *a = ca;
 }
@@ -596,8 +616,32 @@ float sdl_kmp_EventMouseY(void) { return g_kmp_event.motion.y; }
 float sdl_kmp_EventMouseDX(void) { return g_kmp_event.motion.xrel; }
 float sdl_kmp_EventMouseDY(void) { return g_kmp_event.motion.yrel; }
 
-int sdl_kmp_EventButton(void) { return g_kmp_event.button.button; }
-int sdl_kmp_EventButtonDown(void) { return g_kmp_event.button.down; }
+int sdl_kmp_EventButton(void)
+{
+    switch (g_kmp_event.type) {
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        case SDL_EVENT_JOYSTICK_BUTTON_UP:
+            return g_kmp_event.jbutton.button;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return g_kmp_event.gbutton.button;
+        default:
+            return g_kmp_event.button.button;
+    }
+}
+int sdl_kmp_EventButtonDown(void)
+{
+    switch (g_kmp_event.type) {
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        case SDL_EVENT_JOYSTICK_BUTTON_UP:
+            return g_kmp_event.jbutton.down;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return g_kmp_event.gbutton.down;
+        default:
+            return g_kmp_event.button.down;
+    }
+}
 int sdl_kmp_EventClicks(void) { return g_kmp_event.button.clicks; }
 float sdl_kmp_EventButtonX(void) { return g_kmp_event.button.x; }
 float sdl_kmp_EventButtonY(void) { return g_kmp_event.button.y; }
@@ -627,7 +671,16 @@ float sdl_kmp_EventFingerY(void) { return g_kmp_event.gtouchpad.y; }
 float sdl_kmp_EventFingerPressure(void) { return g_kmp_event.gtouchpad.pressure; }
 
 int sdl_kmp_EventSensorType(void) { return g_kmp_event.gsensor.sensor; }
-float sdl_kmp_EventSensorData(int idx) { return idx >= 0 && idx < 3 ? g_kmp_event.gsensor.data[idx] : 0.0f; }
+float sdl_kmp_EventSensorData(int idx)
+{
+    if (g_kmp_event.type == SDL_EVENT_SENSOR_UPDATE) {
+        return idx >= 0 && idx < 6 ? g_kmp_event.sensor.data[idx] : 0.0f;
+    }
+    if (g_kmp_event.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) {
+        return idx >= 0 && idx < 3 ? g_kmp_event.gsensor.data[idx] : 0.0f;
+    }
+    return 0.0f;
+}
 
 int sdl_kmp_EventBatteryState(void) { return g_kmp_event.jbattery.state; }
 int sdl_kmp_EventBatteryPercent(void) { return g_kmp_event.jbattery.percent; }
@@ -674,6 +727,7 @@ int sdl_kmp_GetAudioRecordingDevice(int index) { return index >= 0 && index < g_
 const char *sdl_kmp_GetAudioDeviceName(int device) { return SDL_GetAudioDeviceName((SDL_AudioDeviceID)device); }
 int sdl_kmp_GetAudioDeviceFormat2(int device, int *format, int *channels, int *freq)
 {
+    *format = *channels = *freq = 0;
     SDL_AudioSpec spec;
     if (!SDL_GetAudioDeviceFormat((SDL_AudioDeviceID)device, &spec, 0)) return 0;
     *format = spec.format; *channels = spec.channels; *freq = spec.freq;
@@ -718,8 +772,9 @@ int sdl_kmp_GetAudioStreamQueued(int stream) { return SDL_GetAudioStreamQueued((
 
 int sdl_kmp_GetAudioStreamFormat(int stream, int *sfmt, int *sch, int *sfreq, int *dfmt, int *dch, int *dfreq)
 {
+    *sfmt = *sch = *sfreq = *dfmt = *dch = *dfreq = 0;
     SDL_AudioSpec src, dst;
-    if (SDL_GetAudioStreamFormat((SDL_AudioStream *)(intptr_t)stream, &src, &dst)) return 0;
+    if (!SDL_GetAudioStreamFormat((SDL_AudioStream *)(intptr_t)stream, &src, &dst)) return 0;
     *sfmt = src.format; *sch = src.channels; *sfreq = src.freq;
     *dfmt = dst.format; *dch = dst.channels; *dfreq = dst.freq;
     return 1;
@@ -774,16 +829,22 @@ const char *sdl_kmp_GetScancodeName(int scancode) { return SDL_GetScancodeName((
 
 int sdl_kmp_GetMouseState(float *x, float *y, int *buttons)
 {
+    *x = *y = 0; *buttons = 0;
     Uint32 b = SDL_GetMouseState(x, y);
     *buttons = (int)b;
     return 0;
 }
 void sdl_kmp_GetGlobalMouseState(float *x, float *y, int *buttons)
 {
+    *x = *y = 0; *buttons = 0;
     Uint32 b = SDL_GetGlobalMouseState(x, y);
     *buttons = (int)b;
 }
-void sdl_kmp_WarpMouseInWindow(int windowID, float x, float y) { SDL_WarpMouseInWindow(SDL_GetWindowFromID(windowID), x, y); }
+void sdl_kmp_WarpMouseInWindow(int windowID, float x, float y)
+{
+    SDL_Window *w = SDL_GetWindowFromID(windowID);
+    if (w) SDL_WarpMouseInWindow(w, x, y);
+}
 int sdl_kmp_CaptureMouse(int enabled) { return SDL_CaptureMouse(enabled); }
 int sdl_kmp_ShowCursor(void) { return SDL_ShowCursor(); }
 int sdl_kmp_HideCursor(void) { return SDL_HideCursor(); }
@@ -871,7 +932,7 @@ int sdl_kmp_GetJoystickFirmwareVersion(int js) { return SDL_GetJoystickFirmwareV
 short sdl_kmp_GetJoystickAxis(int js, int axis) { return SDL_GetJoystickAxis((SDL_Joystick *)(intptr_t)js, axis); }
 int sdl_kmp_GetJoystickButton(int js, int button) { return SDL_GetJoystickButton((SDL_Joystick *)(intptr_t)js, button); }
 int sdl_kmp_GetJoystickHat(int js, int hat) { return SDL_GetJoystickHat((SDL_Joystick *)(intptr_t)js, hat); }
-int sdl_kmp_GetJoystickBall(int js, int ball, int *dx, int *dy) { return SDL_GetJoystickBall((SDL_Joystick *)(intptr_t)js, ball, dx, dy); }
+int sdl_kmp_GetJoystickBall(int js, int ball, int *dx, int *dy) { *dx = *dy = 0; return SDL_GetJoystickBall((SDL_Joystick *)(intptr_t)js, ball, dx, dy); }
 int sdl_kmp_JoystickRumble(int js, int low, int high, int duration) { return SDL_RumbleJoystick((SDL_Joystick *)(intptr_t)js, (Uint16)low, (Uint16)high, (Uint32)duration); }
 
 int sdl_kmp_OpenGamepad(int id) { return (int)(intptr_t)SDL_OpenGamepad((SDL_JoystickID)id); }
@@ -889,6 +950,7 @@ int sdl_kmp_GetGamepadButton(int gp, int button) { return SDL_GetGamepadButton((
 short sdl_kmp_GetGamepadAxis(int gp, int axis) { return SDL_GetGamepadAxis((SDL_Gamepad *)(intptr_t)gp, axis); }
 int sdl_kmp_GetGamepadTouchpadFinger(int gp, int tp, int finger, int *down, float *x, float *y, float *pressure)
 {
+    *down = 0; *x = *y = *pressure = 0;
     bool d = false;
     bool rc = SDL_GetGamepadTouchpadFinger((SDL_Gamepad *)(intptr_t)gp, tp, finger, &d, x, y, pressure);
     *down = d;
@@ -896,7 +958,10 @@ int sdl_kmp_GetGamepadTouchpadFinger(int gp, int tp, int finger, int *down, floa
 }
 int sdl_kmp_GamepadHasSensor(int gp, int type) { return SDL_GamepadHasSensor((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type); }
 int sdl_kmp_GetGamepadSensorData(int gp, int type, float *out, int count)
-{ return SDL_GetGamepadSensorData((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type, out, count) ? 1 : 0; }
+{
+    for (int i = 0; i < count; i++) out[i] = 0;
+    return SDL_GetGamepadSensorData((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type, out, count) ? 1 : 0;
+}
 float sdl_kmp_GetGamepadSensorDataRate(int gp, int type) { return SDL_GetGamepadSensorDataRate((SDL_Gamepad *)(intptr_t)gp, (SDL_SensorType)type); }
 int sdl_kmp_GamepadRumble(int gp, int low, int high, int duration) { return SDL_RumbleGamepad((SDL_Gamepad *)(intptr_t)gp, (Uint16)low, (Uint16)high, (Uint32)duration); }
 
@@ -920,21 +985,27 @@ int sdl_kmp_GetPowerInfo(int *seconds, int *percent)
 }
 
 int sdl_kmp_OpenURL(const char *url) { return SDL_OpenURL(url); }
-int sdl_kmp_ShowSimpleMessageBox(const char *title, const char *msg) { return SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, msg, NULL); }
+int sdl_kmp_ShowSimpleMessageBox(int flags, const char *title, const char *msg)
+{ return SDL_ShowSimpleMessageBox((SDL_MessageBoxFlags)flags, title, msg, NULL); }
 
 int sdl_kmp_ShowMessageBox(int flags, const char *title, const char *msg,
                            const int *button_flags, const int *button_ids, const char **button_texts, int num_buttons)
 {
-    SDL_MessageBoxButtonData *buttons = SDL_malloc(sizeof(SDL_MessageBoxButtonData) * num_buttons);
-    if (!buttons) return -1;
-    for (int i = 0; i < num_buttons; i++) {
-        buttons[i].flags = button_flags[i];
-        buttons[i].buttonID = button_ids[i];
-        buttons[i].text = button_texts[i];
+    SDL_MessageBoxButtonData *buttons = NULL;
+    if (num_buttons > 0) {
+        buttons = SDL_malloc(sizeof(SDL_MessageBoxButtonData) * num_buttons);
+        if (!buttons) return -1;
+        for (int i = 0; i < num_buttons; i++) {
+            buttons[i].flags = button_flags[i];
+            buttons[i].buttonID = button_ids[i];
+            buttons[i].text = button_texts[i];
+        }
     }
     SDL_MessageBoxData data;
+    SDL_zero(data);
     data.flags = flags; data.title = title; data.message = msg;
     data.numbuttons = num_buttons; data.buttons = buttons; data.window = NULL;
+    data.colorScheme = NULL;
     int selected = -1;
     int rc = SDL_ShowMessageBox(&data, &selected);
     SDL_free(buttons);
@@ -1051,12 +1122,20 @@ void sdl_kmp_LoadFileFree(void) { if (g_loadfile_data) { SDL_free(g_loadfile_dat
  * ========================================================================= */
 
 unsigned int sdl_kmp_CreateProperties(void) { return SDL_CreateProperties(); }
-int sdl_kmp_SetProperty(unsigned int props, const char *name, long long value)
-{ return SDL_SetNumberProperty(props, name, value); }
+int sdl_kmp_SetProperty(unsigned int props, const char *name, int lo, int hi)
+{
+    Sint64 value = (Sint64)(((Uint64)(Uint32)hi << 32) | (Uint32)lo);
+    return SDL_SetNumberProperty(props, name, value) ? 1 : 0;
+}
 int sdl_kmp_SetStringProperty(unsigned int props, const char *name, const char *value)
 { return SDL_SetStringProperty(props, name, value); }
-long long sdl_kmp_GetProperty(unsigned int props, const char *name, long long default_value)
-{ return SDL_GetNumberProperty(props, name, default_value); }
+void sdl_kmp_GetProperty(unsigned int props, const char *name, int def_lo, int def_hi, int *out_lo, int *out_hi)
+{
+    Sint64 def = (Sint64)(((Uint64)(Uint32)def_hi << 32) | (Uint32)def_lo);
+    Sint64 value = SDL_GetNumberProperty(props, name, def);
+    *out_lo = (int)((Uint64)value & 0xFFFFFFFFu);
+    *out_hi = (int)((Uint64)value >> 32);
+}
 const char *sdl_kmp_GetStringProperty(unsigned int props, const char *name)
 { return SDL_GetStringProperty(props, name, NULL); }
 int sdl_kmp_HasProperty(unsigned int props, const char *name) { return SDL_HasProperty(props, name); }
@@ -1106,12 +1185,15 @@ int sdl_kmp_OpenCamera(int id, int has_spec, int format, int w, int h, int rate)
         return (int)(intptr_t)SDL_OpenCamera((SDL_CameraID)id, NULL);
     }
     SDL_CameraSpec spec;
-    spec.format = format; spec.width = w; spec.height = h;
+    SDL_zero(spec);
+    spec.format = (SDL_PixelFormat)format; spec.colorspace = SDL_COLORSPACE_UNKNOWN;
+    spec.width = w; spec.height = h;
     spec.framerate_numerator = rate; spec.framerate_denominator = rate > 0 ? 1 : 0;
     return (int)(intptr_t)SDL_OpenCamera((SDL_CameraID)id, &spec);
 }
 int sdl_kmp_GetCameraFormat(int cam, int *format, int *w, int *h, int *rate)
 {
+    *format = *w = *h = *rate = 0;
     SDL_CameraSpec spec;
     if (!SDL_GetCameraFormat((SDL_Camera *)(intptr_t)cam, &spec)) return 0;
     *format = spec.format; *w = spec.width; *h = spec.height;
@@ -1174,6 +1256,7 @@ void sdl_kmp_GL_ResetAttributes(void) { SDL_GL_ResetAttributes(); }
 int sdl_kmp_GL_SetAttribute(int attr, int value) { return SDL_GL_SetAttribute((SDL_GLAttr)attr, value); }
 int sdl_kmp_GL_GetAttribute(int attr, int *out)
 {
+    *out = 0;
     int value = 0;
     if (SDL_GL_GetAttribute((SDL_GLAttr)attr, &value)) { *out = value; return 1; }
     return 0;
@@ -1189,6 +1272,7 @@ int sdl_kmp_GL_GetCurrentContext(void) { return (int)(intptr_t)SDL_GL_GetCurrent
 int sdl_kmp_GL_SetSwapInterval(int interval) { return SDL_GL_SetSwapInterval(interval); }
 int sdl_kmp_GL_GetSwapInterval(int *out)
 {
+    *out = 0;
     int v = 0;
     if (SDL_GL_GetSwapInterval(&v)) { *out = v; return 1; }
     return 0;

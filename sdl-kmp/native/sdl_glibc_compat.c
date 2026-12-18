@@ -40,6 +40,7 @@
  */
 
 #define _GNU_SOURCE 1
+#include <dlfcn.h>
 #include <errno.h>
 #include <semaphore.h>
 #include <stdarg.h>
@@ -234,10 +235,15 @@ size_t wcslcat(wchar_t *dst, const wchar_t *src, size_t size)
 /* posix_spawn_file_actions_addchdir_np was added to glibc in 2.29. On older
  * glibc (e.g. the Kotlin/Native bundled sysroot) SDL's process API simply
  * cannot honor a working directory; report ENOSYS so SDL degrades like the
- * !HAVE_POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR path (the stub is only pulled
- * from the archive where the real symbol does not exist). */
+ * !HAVE_POSIX_SPAWN_FILE_ACTIONS_ADDCHDIR path. When the running libc does
+ * provide the symbol, forward to it instead of shadowing it with ENOSYS. */
 int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *actions, const char *path)
 {
+    typedef int (*fn_t)(posix_spawn_file_actions_t *, const char *);
+    fn_t real = (fn_t)(void *)dlsym(RTLD_NEXT, "posix_spawn_file_actions_addchdir_np");
+    if (real != NULL) {
+        return real(actions, path);
+    }
     (void)actions;
     (void)path;
     return ENOSYS;

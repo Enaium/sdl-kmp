@@ -91,12 +91,14 @@ kotlin {
                     project.file("src/nativeMain/cinterop"),
                     rootProject.file("SDL/include"),
                 )
-                extraOpts(
-                    "-libraryPath",
-                    layout.buildDirectory.dir("native/$targetName").get().asFile.absolutePath,
-                    "-staticLibrary",
-                    "libsdl_kmp_gl.a",
-                )
+                if (canBuildNativeTarget(targetName)) {
+                    extraOpts(
+                        "-libraryPath",
+                        layout.buildDirectory.dir("native/$targetName").get().asFile.absolutePath,
+                        "-staticLibrary",
+                        "libsdl_kmp_gl.a",
+                    )
+                }
             }
         }
     }
@@ -174,12 +176,14 @@ fun registerNativeBuildTasks(targetName: String, cmakeFlags: List<String> = empt
         commandLine(cmakeExecutable, "--build", ".", "--config", "Release")
     }
 
-    tasks.matching {
-        it.name.startsWith("cinteropGl") &&
+    if (canBuildNativeTarget(targetName)) {
+        tasks.matching {
+            it.name.startsWith("cinteropGl") &&
                 it.name.endsWith(targetName.replaceFirstChar { c -> c.uppercase() })
-    }.configureEach {
-        dependsOn(buildTask)
-        inputs.file(outputDir.resolve("libsdl_kmp_gl.a"))
+        }.configureEach {
+            dependsOn(buildTask)
+            inputs.file(outputDir.resolve("libsdl_kmp_gl.a"))
+        }
     }
 }
 

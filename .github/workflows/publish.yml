@@ -139,6 +139,8 @@ jobs:
           ls -la "$RUNNER_TEMP/signing-key.gpg"
           head -c 16 "$RUNNER_TEMP/signing-key.gpg" | od -c | head -2
 
+      # The windows-x86_64 JNI artifact is published by the publish-windows
+      # job (native MinGW build), not from here.
       - name: Publish linuxX64/mingwX64 klibs and the linux JNI artifacts
         run: >
           ./gradlew --no-daemon --stacktrace
@@ -150,8 +152,6 @@ jobs:
           :sdl-kmp:publishMingwX64PublicationToMavenCentralRepository
           :jni-jvm-linux-x86_64:publishMavenPublicationToMavenCentralRepository
           :jni-jvm-linux-aarch64:publishMavenPublicationToMavenCentralRepository
-          # The windows-x86_64 JNI artifact is published by the
-          # publish-windows job (native MinGW build), not from here.
           --continue
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}

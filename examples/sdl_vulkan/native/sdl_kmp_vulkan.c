@@ -54,6 +54,7 @@ void SDL_kmp_VulkanTriangleDestroy(void *handle);
 /* ---- minimal Vulkan types & constants (subset used below) ---- */
 
 typedef uint32_t VkBool32;
+typedef struct { char name[256]; uint32_t version; } VkExtensionPropertiesLocal;
 typedef uint32_t VkFlags;
 typedef uint32_t VkSampleCountFlagBits;
 typedef uint32_t VkPipelineStageFlags;
@@ -153,7 +154,9 @@ KMP_VK_NON_DISPATCHABLE(VkSwapchainKHR)
 #define VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT 0x10
 #define VK_IMAGE_LAYOUT_UNDEFINED 0
 #define VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL 2
-#define VK_IMAGE_LAYOUT_PRESENT_SRC_KHR 2
+#define VK_IMAGE_LAYOUT_PRESENT_SRC_KHR 1000001002
+#define VK_SUBOPTIMAL_KHR 1000001003
+#define VK_ERROR_OUT_OF_DATE_KHR (-1000001004)
 #define VK_ATTACHMENT_LOAD_OP_CLEAR 1
 #define VK_ATTACHMENT_LOAD_OP_DONT_CARE 2
 #define VK_ATTACHMENT_STORE_OP_STORE 0
@@ -349,6 +352,7 @@ typedef VkResult (SDLCALL *PFN_vkGetPhysicalDeviceSurfaceSupportKHR)(VkPhysicalD
 typedef VkResult (SDLCALL *PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)(VkPhysicalDevice, VkSurfaceKHR, VkSurfaceCapabilitiesKHR *);
 typedef VkResult (SDLCALL *PFN_vkGetPhysicalDeviceSurfaceFormatsKHR)(VkPhysicalDevice, VkSurfaceKHR, uint32_t *, VkSurfaceFormatKHR *);
 typedef VkResult (SDLCALL *PFN_vkGetPhysicalDeviceSurfacePresentModesKHR)(VkPhysicalDevice, VkSurfaceKHR, uint32_t *, VkPresentModeKHR *);
+typedef VkResult (SDLCALL *PFN_vkEnumerateDeviceExtensionProperties)(VkPhysicalDevice, const char *, uint32_t *, void *);
 typedef VkResult (SDLCALL *PFN_vkCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo *, const void *, VkDevice *);
 typedef void (SDLCALL *PFN_vkDestroyDevice)(VkDevice, const void *);
 typedef void (SDLCALL *PFN_vkGetDeviceQueue)(VkDevice, uint32_t, uint32_t, VkQueue *);
@@ -436,6 +440,7 @@ static PFN_vkGetPhysicalDeviceSurfaceSupportKHR fnGetPhysicalDeviceSurfaceSuppor
 static PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR fnGetPhysicalDeviceSurfaceCapabilitiesKHR;
 static PFN_vkGetPhysicalDeviceSurfaceFormatsKHR fnGetPhysicalDeviceSurfaceFormatsKHR;
 static PFN_vkGetPhysicalDeviceSurfacePresentModesKHR fnGetPhysicalDeviceSurfacePresentModesKHR;
+static PFN_vkEnumerateDeviceExtensionProperties fnEnumerateDeviceExtensionProperties;
 static PFN_vkCreateDevice fnCreateDevice;
 static PFN_vkDestroyDevice fnDestroyDevice;
 static PFN_vkGetDeviceQueue fnGetDeviceQueue;
@@ -507,6 +512,7 @@ static bool SDL_kmp_vk_load_instance(VkInstance instance)
     LOAD_FN(fnGetPhysicalDeviceProperties, vkGetPhysicalDeviceProperties); LOAD_FN(fnGetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties);
     LOAD_FN(fnGetPhysicalDeviceSurfaceSupportKHR, vkGetPhysicalDeviceSurfaceSupportKHR); LOAD_FN(fnGetPhysicalDeviceSurfaceCapabilitiesKHR, vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
     LOAD_FN(fnGetPhysicalDeviceSurfaceFormatsKHR, vkGetPhysicalDeviceSurfaceFormatsKHR); LOAD_FN(fnGetPhysicalDeviceSurfacePresentModesKHR, vkGetPhysicalDeviceSurfacePresentModesKHR);
+    LOAD_FN(fnEnumerateDeviceExtensionProperties, vkEnumerateDeviceExtensionProperties);
     LOAD_FN(fnCreateDevice, vkCreateDevice); LOAD_FN(fnDestroyDevice, vkDestroyDevice); LOAD_FN(fnGetDeviceQueue, vkGetDeviceQueue);
     LOAD_FN(fnCreateSwapchainKHR, vkCreateSwapchainKHR); LOAD_FN(fnDestroySwapchainKHR, vkDestroySwapchainKHR); LOAD_FN(fnGetSwapchainImagesKHR, vkGetSwapchainImagesKHR);
     LOAD_FN(fnAcquireNextImageKHR, vkAcquireNextImageKHR); LOAD_FN(fnQueuePresentKHR, vkQueuePresentKHR);
@@ -563,7 +569,9 @@ static bool SDL_kmp_vk_create_swapchain(VulkanTriangleCtx *ctx, SDL_Window *wind
     memset(&ci, 0, sizeof(ci));
     ci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     ci.surface = ctx->surface;
-    ci.minImageCount = 2;
+    uint32_t minImages = caps.minImageCount < 2 ? 2 : caps.minImageCount;
+    if (caps.maxImageCount > 0 && minImages > caps.maxImageCount) minImages = caps.maxImageCount;
+    ci.minImageCount = minImages;
     ci.imageFormat = ctx->format;
     ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     ci.imageExtent = ctx->extent;
@@ -576,9 +584,21 @@ static bool SDL_kmp_vk_create_swapchain(VulkanTriangleCtx *ctx, SDL_Window *wind
     ci.clipped = 1;
     if (fnCreateSwapchainKHR(ctx->device, &ci, NULL, &ctx->swapchain) != VK_SUCCESS) return false;
 
-    fnGetSwapchainImagesKHR(ctx->device, ctx->swapchain, &ctx->imageCount, NULL);
-    if (ctx->imageCount > 4) ctx->imageCount = 4;
-    fnGetSwapchainImagesKHR(ctx->device, ctx->swapchain, &ctx->imageCount, ctx->images);
+    uint32_t actualImages = 0;
+    if (fnGetSwapchainImagesKHR(ctx->device, ctx->swapchain, &actualImages, NULL) != VK_SUCCESS ||
+        actualImages == 0 || actualImages > 4) {
+        SDL_SetError("unsupported swapchain image count: %u", actualImages);
+        fnDestroySwapchainKHR(ctx->device, ctx->swapchain, NULL);
+        ctx->swapchain = 0;
+        return false;
+    }
+    ctx->imageCount = actualImages;
+    if (fnGetSwapchainImagesKHR(ctx->device, ctx->swapchain, &ctx->imageCount, ctx->images) != VK_SUCCESS) {
+        SDL_SetError("vkGetSwapchainImagesKHR failed");
+        fnDestroySwapchainKHR(ctx->device, ctx->swapchain, NULL);
+        ctx->swapchain = 0;
+        return false;
+    }
 
     VkImageViewCreateInfo iv;
     memset(&iv, 0, sizeof(iv));
@@ -638,7 +658,6 @@ void *SDL_kmp_VulkanTriangleInit(SDL_Window *window,
      */
     bool enumeratePortability = false;
     if (fnEnumerateInstanceExtensionProperties) {
-        typedef struct { char name[256]; uint32_t version; } VkExtensionPropertiesLocal;
         uint32_t ieCount = 0;
         if (fnEnumerateInstanceExtensionProperties(NULL, &ieCount, NULL) == VK_SUCCESS && ieCount > 0) {
             VkExtensionPropertiesLocal *ie =
@@ -749,8 +768,28 @@ void *SDL_kmp_VulkanTriangleInit(SDL_Window *window,
     fnGetPhysicalDeviceSurfaceFormatsKHR(ctx->physical, ctx->surface, &formatCount, formats);
     ctx->format = formats[0].format;
 
-    /* device */
-    const char *devExts[1] = { "VK_KHR_swapchain" };
+    /* device: enable VK_KHR_portability_subset when advertised (MoltenVK). */
+    const char *devExts[2] = { "VK_KHR_swapchain", "VK_KHR_portability_subset" };
+    uint32_t devExtCount = 1;
+    if (fnEnumerateDeviceExtensionProperties) {
+        uint32_t availableExtCount = 0;
+        if (fnEnumerateDeviceExtensionProperties(ctx->physical, NULL, &availableExtCount, NULL) == VK_SUCCESS &&
+            availableExtCount > 0) {
+            VkExtensionPropertiesLocal *availableExts =
+                (VkExtensionPropertiesLocal *)SDL_malloc(sizeof(VkExtensionPropertiesLocal) * availableExtCount);
+            if (availableExts) {
+                if (fnEnumerateDeviceExtensionProperties(ctx->physical, NULL, &availableExtCount, availableExts) == VK_SUCCESS) {
+                    for (uint32_t i = 0; i < availableExtCount; i++) {
+                        if (SDL_strcmp(availableExts[i].name, "VK_KHR_portability_subset") == 0) {
+                            devExtCount = 2;
+                            break;
+                        }
+                    }
+                }
+                SDL_free(availableExts);
+            }
+        }
+    }
     float priority = 1.0f;
     VkDeviceQueueCreateInfo dq;
     memset(&dq, 0, sizeof(dq));
@@ -763,7 +802,7 @@ void *SDL_kmp_VulkanTriangleInit(SDL_Window *window,
     dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &dq;
-    dci.enabledExtensionCount = 1;
+    dci.enabledExtensionCount = devExtCount;
     dci.ppEnabledExtensionNames = devExts;
     if (fnCreateDevice(ctx->physical, &dci, NULL, &ctx->device) != VK_SUCCESS) {
         SDL_SetError("vkCreateDevice failed");
@@ -980,9 +1019,17 @@ bool SDL_kmp_VulkanTriangleRender(void *handle, SDL_Window *window)
 
     uint32_t imageIndex = 0;
     VkResult r = fnAcquireNextImageKHR(ctx->device, ctx->swapchain, UINT64_MAX, ctx->imageAvailable, 0, &imageIndex);
-    if (r == -1000001004 /* VK_ERROR_OUT_OF_DATE_KHR */) {
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         if (!SDL_kmp_vk_create_swapchain(ctx, window, false)) return false;
-        fnAcquireNextImageKHR(ctx->device, ctx->swapchain, UINT64_MAX, ctx->imageAvailable, 0, &imageIndex);
+        r = fnAcquireNextImageKHR(ctx->device, ctx->swapchain, UINT64_MAX, ctx->imageAvailable, 0, &imageIndex);
+    }
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+        SDL_SetError("vkAcquireNextImageKHR failed: %d", (int)r);
+        return false;
+    }
+    if (imageIndex >= ctx->imageCount) {
+        SDL_SetError("invalid swapchain image index %u", imageIndex);
+        return false;
     }
     ctx->currentImage = imageIndex;
 

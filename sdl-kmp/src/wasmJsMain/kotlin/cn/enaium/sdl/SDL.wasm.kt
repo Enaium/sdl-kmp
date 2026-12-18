@@ -84,7 +84,7 @@ private class WasmWindow(handle: Int) : SDLWindow {
             return SDLPoint(r32(0), r32(1))
         }
 
-    override val flags: ULong get() = sdl_kmp_GetWindowFlags(window).toUInt().toULong()
+    override val flags: ULong get() = combine64(sdl_kmp_GetWindowFlagsLo(window), sdl_kmp_GetWindowFlagsHi(window))
     override val displayId: Int get() = sdl_kmp_GetDisplayForWindow(window)
 
     override var opacity: Float
@@ -122,21 +122,25 @@ private class WasmWindow(handle: Int) : SDLWindow {
     override var minimumSize: SDLPoint?
         get() {
             sdl_kmp_GetWindowMinimumSize(window)
-            return SDLPoint(r32(0), r32(1))
+            val w = r32(0); val h = r32(1)
+            return if (w == 0 && h == 0) null else SDLPoint(w, h)
         }
         set(value) { sdl_kmp_SetWindowMinimumSize(window, value?.x ?: 0, value?.y ?: 0) }
 
     override var maximumSize: SDLPoint?
         get() {
             sdl_kmp_GetWindowMaximumSize(window)
-            return SDLPoint(r32(0), r32(1))
+            val w = r32(0); val h = r32(1)
+            return if (w == 0 && h == 0) null else SDLPoint(w, h)
         }
         set(value) { sdl_kmp_SetWindowMaximumSize(window, value?.x ?: 0, value?.y ?: 0) }
 
     override var aspectRatio: SDLFloatPoint?
         get() {
             sdl_kmp_GetWindowAspectRatio(window)
-            return if (r32(2) != 0) SDLFloatPoint(rf32(0), rf32(1)) else null
+            if (r32(2) == 0) return null
+            val min = rf32(0); val max = rf32(1)
+            return if (min == 0f && max == 0f) null else SDLFloatPoint(min, max)
         }
         set(value) { sdl_kmp_SetWindowAspectRatio(window, value?.x?.toDouble() ?: 0.0, value?.y?.toDouble() ?: 0.0) }
 
@@ -146,7 +150,7 @@ private class WasmWindow(handle: Int) : SDLWindow {
     override fun maximize() = sdl_kmp_MaximizeWindow(window)
     override fun minimize() = sdl_kmp_MinimizeWindow(window)
     override fun restore() = sdl_kmp_RestoreWindow(window)
-    override fun flash() { sdl_kmp_FlashWindow(window, 0) }
+    override fun flash() { sdl_kmp_FlashWindow(window, 1) }
 
     override val surface: SDLSurface?
         get() {
@@ -237,7 +241,7 @@ private class WasmRenderer(handle: Int) : SDLRenderer {
     override var target: SDLTexture?
         get() {
             val t = sdl_kmp_GetRenderTarget(renderer)
-            return if (t == 0) null else WasmTexture(t, this)
+            return if (t == 0) null else WasmTexture(t, this, owned = false)
         }
         set(value) { sdl_kmp_SetRenderTarget(renderer, (value as? WasmTexture)?.texture ?: 0) }
 
@@ -422,7 +426,7 @@ private class WasmRenderer(handle: Int) : SDLRenderer {
 // Texture
 // =========================================================================
 
-private class WasmTexture(handle: Int, private val renderer: WasmRenderer) : SDLTexture {
+private class WasmTexture(handle: Int, private val renderer: WasmRenderer, private val owned: Boolean = true) : SDLTexture {
     internal var texture: Int = handle
     private var lockedPixels: ByteArray? = null
     private var lockedPtr: Int = 0
@@ -497,7 +501,7 @@ private class WasmTexture(handle: Int, private val renderer: WasmRenderer) : SDL
 
     override fun close() {
         if (texture != 0) {
-            sdl_kmp_DestroyTexture(texture)
+            if (owned) sdl_kmp_DestroyTexture(texture)
             texture = 0
         }
     }
@@ -523,11 +527,13 @@ private class WasmDisplay(private val index: Int) : SDLDisplay {
     override val currentMode: SDLDisplayMode
         get() {
             sdl_kmp_GetDisplayCurrentMode(index)
+            check(r32(3) != 0) { "SDL_GetCurrentDisplayMode failed: ${SDL.error()}" }
             return SDLDisplayMode(r32(0), r32(1), r32(2), rf32(0), rf32(1))
         }
     override val desktopMode: SDLDisplayMode
         get() {
             sdl_kmp_GetDisplayDesktopMode(index)
+            check(r32(3) != 0) { "SDL_GetDisplayDesktopMode failed: ${SDL.error()}" }
             return SDLDisplayMode(r32(0), r32(1), r32(2), rf32(0), rf32(1))
         }
     override val primary: Boolean get() = sdl_kmp_GetPrimaryDisplay() == id
@@ -544,6 +550,7 @@ private class WasmAudioDevice(handle: Int, override val isRecording: Boolean) : 
     override val format: SDLAudioSpec
         get() {
             sdl_kmp_GetAudioDeviceFormat2(device)
+            check(r32(3) != 0) { "SDL_GetAudioDeviceFormat failed: ${SDL.error()}" }
             return SDLAudioSpec(format = r32(0), channels = r32(1), freq = r32(2))
         }
 
@@ -575,8 +582,10 @@ private class WasmAudioStream(handle: Int) : SDLAudioStream {
         get() = if (stream == 0) 0L else stream.toLong()
         set(value) { stream = value.toInt() }
 
-    override fun putData(data: ByteArray): Boolean =
-        sdl_kmp_PutAudioStreamData(stream, data.toInt8Array(), data.size) != 0
+    override fun putData(data: ByteArray): Boolean {
+        if (data.isEmpty()) return true
+        return sdl_kmp_PutAudioStreamData(stream, data.toInt8Array(), data.size) != 0
+    }
 
     override fun getData(maxLen: Int): ByteArray {
         if (maxLen <= 0) return ByteArray(0)
@@ -861,11 +870,7 @@ private fun decodeEvent(type: Int): SDLEvent {
         SDLEventType.SENSOR_UPDATE -> SDLEvent.SensorUpdate(
             timestamp = eventTimestamp(),
             sensorId = sdl_kmp_EventDeviceID().toUInt().toULong(),
-            data = floatArrayOf(
-                sdl_kmp_EventSensorData(0).toFloat(),
-                sdl_kmp_EventSensorData(1).toFloat(),
-                sdl_kmp_EventSensorData(2).toFloat(),
-            ),
+            data = FloatArray(6) { sdl_kmp_EventSensorData(it).toFloat() },
         )
 
         SDLEventType.CAMERA_DEVICE_ADDED, SDLEventType.CAMERA_DEVICE_REMOVED,
@@ -956,7 +961,7 @@ actual object SDL {
 
     actual fun revision(): String? = sdl_kmp_GetRevision()
 
-    actual fun getTicks(): ULong = sdl_kmp_GetTicks().toUInt().toULong()
+    actual fun getTicks(): ULong = combine64(sdl_kmp_GetTicksLo(), sdl_kmp_GetTicksHi())
 
     actual fun performanceCounter(): ULong = combine64(sdl_kmp_PerfCounterLo(), sdl_kmp_PerfCounterHi())
 
@@ -1000,6 +1005,9 @@ actual object SDL {
         val w = (window as? WasmWindow)?.ptr?.toInt() ?: throw IllegalArgumentException("window is not a wasm SDL window")
         val renderer = sdl_kmp_CreateRenderer(w, name)
         check(renderer != 0) { "SDL_CreateRenderer failed: ${error()}" }
+        if (flags and SDLRendererFlags.PRESENTVSYNC != 0) {
+            sdl_kmp_SetRenderVSync(renderer, 1)
+        }
         return WasmRenderer(renderer)
     }
 
@@ -1030,7 +1038,7 @@ actual object SDL {
     actual fun stopTextInput(windowId: Int): Boolean = sdl_kmp_StopTextInput(windowId) != 0
 
     actual fun showSimpleMessageBox(title: String, message: String): Boolean =
-        sdl_kmp_ShowSimpleMessageBox(title, message) != 0
+        sdl_kmp_ShowSimpleMessageBox(0, title, message) != 0
 
     // ==================== displays ====================
 
@@ -1147,8 +1155,8 @@ actual object SDL {
 
     // ==================== input focus ====================
 
-    actual val keyboardFocusWindowId: Int? get() = null
-    actual val mouseFocusWindowId: Int? get() = null
+    actual val keyboardFocusWindowId: Int? get() = sdl_kmp_GetKeyboardFocusWindowID().takeIf { it != 0 }
+    actual val mouseFocusWindowId: Int? get() = sdl_kmp_GetMouseFocusWindowID().takeIf { it != 0 }
 
     // ==================== touch ====================
 
@@ -1346,7 +1354,9 @@ actual object SDL {
         message: String,
         buttons: List<SDLMessageBoxButton>,
     ): Int {
-        if (buttons.isEmpty()) return sdl_kmp_ShowSimpleMessageBox(title, message).let { -1 }
+        if (buttons.isEmpty()) {
+            return if (sdl_kmp_ShowSimpleMessageBox(flags, title, message) != 0) 0 else -1
+        }
         val bflags = buttons.map { it.flags }.toIntArray().toInt32Array()
         val bids = buttons.map { it.id }.toIntArray().toInt32Array()
         val texts: JsArray<JsString> = buttons.map { it.text.toJsString() }.toJsArray()

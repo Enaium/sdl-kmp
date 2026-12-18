@@ -175,7 +175,10 @@ internal class NativeSDLGPUComputePipeline internal constructor(raw: CPointer<SD
 internal class NativeSDLGPUTexture internal constructor(
     raw: CPointer<SDL_GPUTexture>?,
     private val device: NativeSDLGPUDevice,
-    internal val bytesPerPixel: Int,
+    internal val blockSize: Int,
+    internal val blockWidth: Int = 1,
+    internal val blockHeight: Int = 1,
+    private val owned: Boolean = true,
 ) : SDLGPUTexture {
 
     internal var raw: CPointer<SDL_GPUTexture>? = raw
@@ -198,7 +201,7 @@ internal class NativeSDLGPUTexture internal constructor(
     override fun close() {
         val texture = raw ?: return
         raw = null
-        SDL_ReleaseGPUTexture(device.check(), texture)
+        if (owned) SDL_ReleaseGPUTexture(device.check(), texture)
     }
 }
 
@@ -280,6 +283,13 @@ internal class NativeSDLGPURenderPass internal constructor(
 
     internal var raw: CPointer<SDL_GPURenderPass>? = raw
 
+    // SDL_BindGPUFragmentSamplers always takes combined texture+sampler
+    // bindings. Track each slot so the separate bindGraphicsTextures /
+    // bindGraphicsSamplers calls can fill in the missing half from previous
+    // bindings instead of passing null pointers that backends dereference.
+    private val boundTextures = HashMap<Int, CPointer<SDL_GPUTexture>>()
+    private val boundSamplers = HashMap<Int, CPointer<SDL_GPUSampler>>()
+
     override val ptr: Long
         get() = raw?.rawValue?.toLong() ?: 0L
 
@@ -348,8 +358,16 @@ internal class NativeSDLGPURenderPass internal constructor(
         if (samplers.isEmpty()) return
         val arr = allocArray<SDL_GPUTextureSamplerBinding>(samplers.size)
         for (i in samplers.indices) {
-            arr[i].sampler = samplers[i].nativePtr
+            val index = slot + i
+            val sampler = samplers[i].nativePtr
                 ?: throw IllegalArgumentException("sampler is not a native SDL GPU sampler")
+            val texture = boundTextures[index]
+                ?: throw IllegalStateException(
+                    "no texture bound at fragment slot $index; use bindGraphicsTextureSamplers or call bindGraphicsTextures first",
+                )
+            arr[i].texture = texture
+            arr[i].sampler = sampler
+            boundSamplers[index] = sampler
         }
         SDL_BindGPUFragmentSamplers(check(), slot.toUInt(), arr, samplers.size.toUInt())
     }
@@ -358,9 +376,16 @@ internal class NativeSDLGPURenderPass internal constructor(
         if (textures.isEmpty()) return
         val arr = allocArray<SDL_GPUTextureSamplerBinding>(textures.size)
         for (i in textures.indices) {
-            arr[i].texture = textures[i].nativePtr
+            val index = slot + i
+            val texture = textures[i].nativePtr
                 ?: throw IllegalArgumentException("texture is not a native SDL GPU texture")
-            arr[i].sampler = null
+            val sampler = boundSamplers[index]
+                ?: throw IllegalStateException(
+                    "no sampler bound at fragment slot $index; use bindGraphicsTextureSamplers or call bindGraphicsSamplers first",
+                )
+            arr[i].texture = texture
+            arr[i].sampler = sampler
+            boundTextures[index] = texture
         }
         SDL_BindGPUFragmentSamplers(check(), slot.toUInt(), arr, textures.size.toUInt())
     }
@@ -370,10 +395,14 @@ internal class NativeSDLGPURenderPass internal constructor(
         val arr = allocArray<SDL_GPUTextureSamplerBinding>(bindings.size)
         for (i in bindings.indices) {
             val (texture, sampler) = bindings[i]
-            arr[i].texture = texture.nativePtr
+            val t = texture.nativePtr
                 ?: throw IllegalArgumentException("texture is not a native SDL GPU texture")
-            arr[i].sampler = sampler.nativePtr
+            val sp = sampler.nativePtr
                 ?: throw IllegalArgumentException("sampler is not a native SDL GPU sampler")
+            arr[i].texture = t
+            arr[i].sampler = sp
+            boundTextures[slot + i] = t
+            boundSamplers[slot + i] = sp
         }
         SDL_BindGPUFragmentSamplers(check(), slot.toUInt(), arr, bindings.size.toUInt())
     }
@@ -400,6 +429,7 @@ internal class NativeSDLGPURenderPass internal constructor(
 
     override fun pushVertexUniformData(slot: Int, data: ByteArray) {
         val cmd = commandBuffer ?: throw IllegalStateException("no command buffer for render pass")
+        if (data.isEmpty()) return
         data.usePinned { pinned ->
             SDL_PushGPUVertexUniformData(cmd, slot.toUInt(), pinned.addressOf(0), data.size.toUInt())
         }
@@ -477,6 +507,7 @@ internal class NativeSDLGPUComputePass internal constructor(
 
     override fun pushUniformData(slot: Int, data: ByteArray) {
         val cmd = commandBuffer ?: throw IllegalStateException("no command buffer for compute pass")
+        if (data.isEmpty()) return
         data.usePinned { pinned ->
             SDL_PushGPUComputeUniformData(cmd, slot.toUInt(), pinned.addressOf(0), data.size.toUInt())
         }
@@ -529,12 +560,14 @@ internal class NativeSDLGPUCommandBuffer internal constructor(
     }
 
     override fun pushVertexUniformData(slot: Int, data: ByteArray) {
+        if (data.isEmpty()) return
         data.usePinned { pinned ->
             SDL_PushGPUVertexUniformData(check(), slot.toUInt(), pinned.addressOf(0), data.size.toUInt())
         }
     }
 
     override fun pushFragmentUniformData(slot: Int, data: ByteArray) {
+        if (data.isEmpty()) return
         data.usePinned { pinned ->
             SDL_PushGPUFragmentUniformData(check(), slot.toUInt(), pinned.addressOf(0), data.size.toUInt())
         }
@@ -543,23 +576,23 @@ internal class NativeSDLGPUCommandBuffer internal constructor(
     override fun uploadToBuffer(buffer: SDLGPUBuffer, data: ByteArray, offset: Int): Boolean = memScoped {
         val native = buffer.nativePtr
             ?: throw IllegalArgumentException("buffer is not a native SDL GPU buffer")
+        if (data.isEmpty()) return true
         if (offset + data.size > buffer.size) return false
         val dev = device.raw ?: return false
         val transfer = alloc<SDL_GPUTransferBufferCreateInfo>()
         transfer.usage = SDL_GPUTransferBufferUsage.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD
-        transfer.size = data.size.toUInt()
+        // SDL_CreateGPUTransferBuffer rejects sizes below 4 bytes.
+        transfer.size = maxOf(data.size, 4).toUInt()
         val tbuffer = SDL_CreateGPUTransferBuffer(dev, transfer.ptr) ?: return false
         try {
             val mapped = SDL_MapGPUTransferBuffer(dev, tbuffer, false) ?: return false
             // memcpy, not a byte-by-byte Kotlin loop: this uploads the whole
             // vertex/index payload of a frame, and the loop was the single
             // largest cost of the GPU backend on native.
-            if (data.isNotEmpty()) {
-                data.usePinned { pinned -> memcpy(mapped, pinned.addressOf(0), data.size.convert()) }
-            }
+            data.usePinned { pinned -> memcpy(mapped, pinned.addressOf(0), data.size.convert()) }
             SDL_UnmapGPUTransferBuffer(dev, tbuffer)
 
-            val pass = SDL_BeginGPUCopyPass(check())
+            val pass = SDL_BeginGPUCopyPass(check()) ?: return false
             val src = alloc<SDL_GPUTransferBufferLocation>()
             src.transfer_buffer = tbuffer
             src.offset = 0u
@@ -732,26 +765,20 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
             return null
         }
         val tex = texture.value
+        val format = SDL_GetGPUSwapchainTextureFormat(check(), native)
         SDLGPUWindowTexture(
-            texture = tex?.let { NativeSDLGPUTexture(it, this@NativeSDLGPUDevice, 0) },
-            srcRect = SDLRect(0, 0, width.value.toInt(), height.value.toInt()),
-        )
-    }
-
-    override fun acquireSwapchainTexture(window: SDLWindow): SDLGPUWindowTexture? = memScoped {
-        val native = (window as? NativeSDLWindow)?.check()
-            ?: throw IllegalArgumentException("window is not a native SDL window")
-        val cmd = SDL_AcquireGPUCommandBuffer(check()) ?: return null
-        val texture = alloc<CPointerVar<SDL_GPUTexture>>()
-        val width = alloc<UIntVar>()
-        val height = alloc<UIntVar>()
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, native, texture.ptr, width.ptr, height.ptr)) {
-            SDL_CancelGPUCommandBuffer(cmd)
-            return null
-        }
-        val tex = texture.value
-        SDLGPUWindowTexture(
-            texture = tex?.let { NativeSDLGPUTexture(it, this@NativeSDLGPUDevice, 0) },
+            // The swapchain texture is owned by SDL's implementation and must
+            // not be released by SDL_ReleaseGPUTexture.
+            texture = tex?.let {
+                NativeSDLGPUTexture(
+                    it,
+                    this@NativeSDLGPUDevice,
+                    SDL_GPUTextureFormatTexelBlockSize(format).toInt(),
+                    gpuTextureBlockDim(format, true),
+                    gpuTextureBlockDim(format, false),
+                    owned = false,
+                )
+            },
             srcRect = SDLRect(0, 0, width.value.toInt(), height.value.toInt()),
         )
     }
@@ -759,7 +786,8 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
     override fun createTexture(createInfo: SDLGPUTextureCreateInfo): SDLGPUTexture? = memScoped {
         val info = alloc<SDL_GPUTextureCreateInfo>()
         info.type = textureTypeOf(createInfo.type)
-        info.format = gpuTextureFormatOf(createInfo.format)
+        val gpuFormat = gpuTextureFormatOf(createInfo.format)
+        info.format = gpuFormat
         info.usage = createInfo.usage.toUInt()
         info.width = createInfo.width.toUInt()
         info.height = createInfo.height.toUInt()
@@ -767,7 +795,13 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
         info.num_levels = createInfo.numLevels.toUInt()
         info.sample_count = gpuSampleCountOf(createInfo.sampleCount)
         val texture = SDL_CreateGPUTexture(check(), info.ptr) ?: return null
-        NativeSDLGPUTexture(texture, this@NativeSDLGPUDevice, bytesPerPixelOf(createInfo.format))
+        NativeSDLGPUTexture(
+            texture,
+            this@NativeSDLGPUDevice,
+            SDL_GPUTextureFormatTexelBlockSize(gpuFormat).toInt(),
+            gpuTextureBlockDim(gpuFormat, true),
+            gpuTextureBlockDim(gpuFormat, false),
+        )
     }
 
     override fun createBuffer(createInfo: SDLGPUBufferCreateInfo): SDLGPUBuffer? = memScoped {
@@ -895,7 +929,11 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
         info.address_mode_u = addressModeOf(createInfo.addressModeU)
         info.address_mode_v = addressModeOf(createInfo.addressModeV)
         info.address_mode_w = addressModeOf(createInfo.addressModeW)
-        info.max_anisotropy = createInfo.maxAnisotropy
+        info.min_lod = 0f
+        info.max_lod = 1000f
+        val enableAnisotropy = createInfo.maxAnisotropy > 1f
+        info.enable_anisotropy = enableAnisotropy
+        info.max_anisotropy = if (enableAnisotropy) createInfo.maxAnisotropy.coerceIn(1f, 16f) else 1f
         val sampler = SDL_CreateGPUSampler(check(), info.ptr) ?: return null
         NativeSDLGPUSampler(sampler, this@NativeSDLGPUDevice)
     }
@@ -969,19 +1007,22 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
 
     internal fun uploadToBuffer(buffer: NativeSDLGPUBuffer, data: ByteArray, offset: Int): Boolean = memScoped {
         val b = buffer.raw ?: return false
+        if (data.isEmpty()) return true
         val transfer = alloc<SDL_GPUTransferBufferCreateInfo>()
         transfer.usage = SDL_GPUTransferBufferUsage.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD
-        transfer.size = data.size.toUInt()
+        transfer.size = maxOf(data.size, 4).toUInt()
         val tbuffer = SDL_CreateGPUTransferBuffer(check(), transfer.ptr) ?: return false
         try {
             val mapped = SDL_MapGPUTransferBuffer(check(), tbuffer, false) ?: return false
-            if (data.isNotEmpty()) {
-                data.usePinned { pinned -> memcpy(mapped, pinned.addressOf(0), data.size.convert()) }
-            }
+            data.usePinned { pinned -> memcpy(mapped, pinned.addressOf(0), data.size.convert()) }
             SDL_UnmapGPUTransferBuffer(check(), tbuffer)
 
             val cmd = SDL_AcquireGPUCommandBuffer(check()) ?: return false
             val pass = SDL_BeginGPUCopyPass(cmd)
+            if (pass == null) {
+                SDL_CancelGPUCommandBuffer(cmd)
+                return false
+            }
             val src = alloc<SDL_GPUTransferBufferLocation>()
             src.transfer_buffer = tbuffer
             src.offset = 0u
@@ -992,33 +1033,43 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
             SDL_UploadToGPUBuffer(pass, src.ptr, region.ptr, false)
             SDL_EndGPUCopyPass(pass)
             SDL_SubmitGPUCommandBuffer(cmd)
-            true
         } finally {
             SDL_ReleaseGPUTransferBuffer(check(), tbuffer)
         }
     }
 
-    internal fun uploadToTexture(texture: NativeSDLGPUTexture, data: ByteArray, bytesPerRow: Int, x: Int, y: Int, width: Int, height: Int): Boolean = memScoped {
+    internal fun uploadToTexture(texture: NativeSDLGPUTexture, data: ByteArray, bytesPerRow: Int, x: Int, y: Int, width: Int, height: Int): Boolean {
         val tex = texture.raw ?: return false
+        if (data.isEmpty()) return true
+        if (width <= 0 || height <= 0 || bytesPerRow <= 0 || x < 0 || y < 0) return false
+        val blockSize = texture.blockSize
+        if (blockSize <= 0 || bytesPerRow % blockSize != 0) return false
+        val rows = (height + texture.blockHeight - 1) / texture.blockHeight
+        if (data.size.toLong() < bytesPerRow.toLong() * rows) return false
+        // SDL3's pixels_per_row is in pixels (or compressed blocks for
+        // block-compressed formats), not bytes.
+        val pixelsPerRow = bytesPerRow.toLong() / blockSize * texture.blockWidth
+        if (pixelsPerRow <= 0 || pixelsPerRow < width || pixelsPerRow > Int.MAX_VALUE) return false
+        return memScoped {
         val transfer = alloc<SDL_GPUTransferBufferCreateInfo>()
         transfer.usage = SDL_GPUTransferBufferUsage.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD
-        transfer.size = data.size.toUInt()
+        transfer.size = maxOf(data.size, 4).toUInt()
         val buffer = SDL_CreateGPUTransferBuffer(check(), transfer.ptr) ?: return false
         try {
             val mapped = SDL_MapGPUTransferBuffer(check(), buffer, false) ?: return false
-            if (data.isNotEmpty()) {
-                data.usePinned { pinned -> memcpy(mapped, pinned.addressOf(0), data.size.convert()) }
-            }
+            data.usePinned { pinned -> memcpy(mapped, pinned.addressOf(0), data.size.convert()) }
             SDL_UnmapGPUTransferBuffer(check(), buffer)
 
             val cmd = SDL_AcquireGPUCommandBuffer(check()) ?: return false
             val pass = SDL_BeginGPUCopyPass(cmd)
+            if (pass == null) {
+                SDL_CancelGPUCommandBuffer(cmd)
+                return false
+            }
             val src = alloc<SDL_GPUTextureTransferInfo>()
             src.transfer_buffer = buffer
             src.offset = 0u
-            // SDL3's pixels_per_row is in pixels, not bytes.
-            val bpp = if (texture.bytesPerPixel > 0) texture.bytesPerPixel else 1
-            src.pixels_per_row = (bytesPerRow / bpp).toUInt()
+            src.pixels_per_row = pixelsPerRow.toUInt()
             val region = alloc<SDL_GPUTextureRegion>()
             region.texture = tex
             region.mip_level = 0u
@@ -1032,15 +1083,16 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
             SDL_UploadToGPUTexture(pass, src.ptr, region.ptr, false)
             SDL_EndGPUCopyPass(pass)
             SDL_SubmitGPUCommandBuffer(cmd)
-            true
         } finally {
             SDL_ReleaseGPUTransferBuffer(check(), buffer)
+        }
         }
     }
 
     /** Copies the texture's [width]x[height] region back to the CPU (RGBA8), blocking on a fence. */
     internal fun downloadFromTexture(texture: NativeSDLGPUTexture, width: Int, height: Int): ByteArray? {
         val tex = texture.raw ?: return null
+        if (width <= 0 || height <= 0) return ByteArray(0)
         val size = width * height * 4
         val result = ByteArray(size)
         return memScoped {
@@ -1051,6 +1103,10 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
             try {
                 val cmd = SDL_AcquireGPUCommandBuffer(check()) ?: return null
                 val pass = SDL_BeginGPUCopyPass(cmd)
+                if (pass == null) {
+                    SDL_CancelGPUCommandBuffer(cmd)
+                    return null
+                }
                 val dst = alloc<SDL_GPUTextureTransferInfo>()
                 dst.transfer_buffer = buffer
                 dst.offset = 0u
@@ -1100,22 +1156,21 @@ internal class NativeSDLGPUDevice internal constructor(raw: CPointer<SDL_GPUDevi
 private fun gpuTextureFormatOf(value: Int): SDL_GPUTextureFormat =
     SDL_GPUTextureFormat.entries.firstOrNull { it.value.toInt() == value } ?: SDL_GPUTextureFormat.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
 
-/**
- * Bytes per texel for a [SDLGPUTextureFormat] value (0 for compressed/unknown).
- *
- * Stored on [NativeSDLGPUTexture] so [upload] can convert SDL3's
- * `pixels_per_row` (which counts *pixels*, not bytes) from the caller's
- * byte-based row stride.
- */
-private fun bytesPerPixelOf(format: Int): Int = when (format) {
-    SDLGPUTextureFormat.A8_UNORM, SDLGPUTextureFormat.R8_UNORM -> 1
-    SDLGPUTextureFormat.R8G8_UNORM, SDLGPUTextureFormat.R16_UNORM,
-    SDLGPUTextureFormat.B5G6R5_UNORM, SDLGPUTextureFormat.B5G5R5A1_UNORM,
-    SDLGPUTextureFormat.B4G4R4A4_UNORM -> 2
-    SDLGPUTextureFormat.R8G8B8A8_UNORM, SDLGPUTextureFormat.B8G8R8A8_UNORM,
-    SDLGPUTextureFormat.R10G10B10A2_UNORM, SDLGPUTextureFormat.R16G16_UNORM -> 4
-    SDLGPUTextureFormat.R16G16B16A16_UNORM -> 8
-    else -> 0
+// SDL exposes the texel block byte size but not the block dimensions; derive
+// them from SDL_CalculateGPUTextureFormatSize using each axis independently.
+private fun gpuTextureBlockDim(format: SDL_GPUTextureFormat, width: Boolean): Int {
+    if (SDL_GPUTextureFormatTexelBlockSize(format).toInt() <= 0) return 1
+    var previous = 0u
+    for (n in 1u..16u) {
+        val size = if (width) {
+            SDL_CalculateGPUTextureFormatSize(format, n, 1u, 1u)
+        } else {
+            SDL_CalculateGPUTextureFormatSize(format, 1u, n, 1u)
+        }
+        if (n > 1u && size > previous) return (n - 1u).toInt()
+        previous = size
+    }
+    return 16
 }
 
 private fun gpuSampleCountOf(value: Int): SDL_GPUSampleCount = when (value) {

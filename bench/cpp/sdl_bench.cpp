@@ -201,14 +201,12 @@ void fillQuads(const Simulation &sim, std::vector<float> &xy, std::vector<float>
         const float x0 = sim.x[i], y0 = sim.y[i];
         const float x1 = x0 + sim.w[i], y1 = y0 + sim.h[i];
         const float cr = sim.r[i] / 255.0f, cg = sim.g[i] / 255.0f, cb = sim.b[i] / 255.0f;
-        for (int k = 0; k < 6; k++) {
+        for (int k = 0; k < 4; k++) {
             float px, py;
             switch (k) {
                 case 0: px = x0; py = y0; break;
                 case 1: px = x1; py = y0; break;
                 case 2: px = x1; py = y1; break;
-                case 3: px = x0; py = y0; break;
-                case 4: px = x1; py = y1; break;
                 default: px = x0; py = y1; break;
             }
             xy[v * 2] = px;
@@ -255,7 +253,7 @@ int main(int argc, char **argv) {
                    args.collisions, 0x5EEDu);
     const float dt = 1.0f / 60.0f;
 
-    const int verticesPerQuad = 6;
+    const int verticesPerQuad = 4;
     const size_t totalVertices = static_cast<size_t>(args.squares) * verticesPerQuad;
     std::vector<float> xy(totalVertices * 2);
     std::vector<float> colors(totalVertices * 4);

@@ -32,6 +32,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -48,6 +49,18 @@ static jmethodID g_onDialogCallback = nullptr;
 static jmethodID g_onLogOutput = nullptr;
 
 static jclass g_stringClass = nullptr;
+
+// SDL requires the dialog filter array and its strings to remain valid until
+// the dialog callback runs (possibly asynchronously on another thread), so
+// they live in a shared storage entry keyed by the dialog id until dispatch.
+struct SdlKmpDialogFilterStorage {
+    std::vector<std::string> nameStorage;
+    std::vector<std::string> patternStorage;
+    std::vector<SDL_DialogFileFilter> filters;
+};
+std::mutex g_dialogStorageMutex;
+std::unordered_map<jlong, std::shared_ptr<SdlKmpDialogFilterStorage>> g_dialogStorage;
+
 
 // Note: the JavaVM is captured in sdl_kmp_jni_init_callback_bridge via
 // env->GetJavaVM(). SDL's own JNI_OnLoad (from SDL_dynapi.c) handles the
@@ -129,7 +142,7 @@ void sdl_kmp_jni_dispatch_dialog_callback(jlong id, const char *const *filelist)
         }
         files = env->NewObjectArray(count, g_stringClass, nullptr);
         for (int i = 0; i < count; i++) {
-            jstring s = env->NewStringUTF(filelist[i]);
+            jstring s = sdl_kmp_jni_to_string(env, filelist[i]);
             env->SetObjectArrayElement(files, i, s);
             env->DeleteLocalRef(s);
         }
@@ -140,6 +153,10 @@ void sdl_kmp_jni_dispatch_dialog_callback(jlong id, const char *const *filelist)
     }
     if (files != nullptr) {
         env->DeleteLocalRef(files);
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_dialogStorageMutex);
+        g_dialogStorage.erase(id);
     }
 }
 
@@ -154,7 +171,7 @@ void sdl_kmp_jni_dispatch_log_output(jlong id, int category, int priority, const
     if (env == nullptr || g_jniClass == nullptr) {
         return;
     }
-    jstring msg = env->NewStringUTF(message != nullptr ? message : "");
+    jstring msg = sdl_kmp_jni_to_string(env, message != nullptr ? message : "");
     env->CallStaticVoidMethod(g_jniClass, g_onLogOutput, id, category, priority, msg);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
@@ -222,10 +239,9 @@ SDLJNI_FUNC(void) SDLJNI_NAME(clearError)(JNIEnv *, jclass) {
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setError)(JNIEnv *env, jclass, jstring message) {
-    const char *msg = message ? env->GetStringUTFChars(message, nullptr) : nullptr;
-    bool ok = SDL_SetError("%s", msg != nullptr ? msg : "");
-    if (message) env->ReleaseStringUTFChars(message, msg);
-    return ok ? JNI_TRUE : JNI_FALSE;
+    std::string msgStorage = sdl_kmp_jni_copy_utf8(env, message);
+    SDL_SetError("%s", msgStorage.c_str());
+    return JNI_TRUE;
 }
 
 SDLJNI_FUNC(jint) SDLJNI_NAME(getVersion)(JNIEnv *, jclass) {
@@ -258,9 +274,9 @@ SDLJNI_FUNC(void) SDLJNI_NAME(delay)(JNIEnv *, jclass, jint ms) {
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(createWindow)(JNIEnv *env, jclass, jstring title,
                                              jint width, jint height, jlong flags) {
-    const char *t = title ? env->GetStringUTFChars(title, nullptr) : nullptr;
+    std::string tStorage = title ? sdl_kmp_jni_copy_utf8(env, title) : std::string();
+    const char *t = title ? tStorage.c_str() : nullptr;
     SDL_Window *window = SDL_CreateWindow(t, width, height, static_cast<Uint64>(flags));
-    if (title) env->ReleaseStringUTFChars(title, t);
     return reinterpret_cast<jlong>(window);
 }
 
@@ -281,9 +297,9 @@ SDLJNI_FUNC(jstring) SDLJNI_NAME(getWindowTitle)(JNIEnv *env, jclass, jlong wind
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(setWindowTitle)(JNIEnv *env, jclass, jlong window, jstring title) {
-    const char *t = title ? env->GetStringUTFChars(title, nullptr) : "";
+    std::string tStorage = title ? sdl_kmp_jni_copy_utf8(env, title) : std::string();
+    const char *t = title ? tStorage.c_str() : "";
     SDL_SetWindowTitle(reinterpret_cast<SDL_Window *>(window), t);
-    if (title) env->ReleaseStringUTFChars(title, t);
 }
 
 SDLJNI_FUNC(jintArray) SDLJNI_NAME(getWindowSize)(JNIEnv *env, jclass, jlong window) {
@@ -463,23 +479,20 @@ SDLJNI_FUNC(void) SDLJNI_NAME(raiseWindow)(JNIEnv *, jclass, jlong window) {
 // ===========================================================================
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(createRenderer)(JNIEnv *env, jclass, jlong window, jstring name) {
-    const char *n = nullptr;
-    if (name != nullptr) {
-        n = env->GetStringUTFChars(name, nullptr);
-    }
+    std::string nStorage = sdl_kmp_jni_copy_utf8(env, name);
+    const char *n = name != nullptr ? nStorage.c_str() : nullptr;
     SDL_Renderer *renderer = SDL_CreateRenderer(reinterpret_cast<SDL_Window *>(window), n);
-    if (name != nullptr) env->ReleaseStringUTFChars(name, n);
     return reinterpret_cast<jlong>(renderer);
 }
 
 SDLJNI_FUNC(jlongArray) SDLJNI_NAME(createWindowAndRenderer)(JNIEnv *env, jclass, jstring title,
                                                              jint width, jint height, jlong flags) {
-    const char *t = title ? env->GetStringUTFChars(title, nullptr) : nullptr;
+    std::string tStorage = title ? sdl_kmp_jni_copy_utf8(env, title) : std::string();
+    const char *t = title ? tStorage.c_str() : nullptr;
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
     bool ok = SDL_CreateWindowAndRenderer(t, width, height, static_cast<Uint64>(flags),
                                           &window, &renderer);
-    if (title) env->ReleaseStringUTFChars(title, t);
     if (!ok) return nullptr;
     return sdl_kmp_jni_new_long_array(
         env, {reinterpret_cast<jlong>(window), reinterpret_cast<jlong>(renderer)});
@@ -529,31 +542,37 @@ SDLJNI_FUNC(jintArray) SDLJNI_NAME(getRenderViewport)(JNIEnv *env, jclass, jlong
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setRenderViewport)(JNIEnv *env, jclass, jlong renderer,
                                                      jintArray rectArr) {
     std::vector<jint> v;
+    bool ok;
+    SDL_Renderer *r = reinterpret_cast<SDL_Renderer *>(renderer);
     if (!sdl_kmp_jni_read_int_array(env, rectArr, v)) {
-        SDL_SetRenderViewport(reinterpret_cast<SDL_Renderer *>(renderer), nullptr);
+        ok = SDL_SetRenderViewport(r, nullptr);
     } else {
         SDL_Rect rect{v[0], v[1], v[2], v[3]};
-        SDL_SetRenderViewport(reinterpret_cast<SDL_Renderer *>(renderer), &rect);
+        ok = SDL_SetRenderViewport(r, &rect);
     }
-    return JNI_TRUE;
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jintArray) SDLJNI_NAME(getRenderClipRect)(JNIEnv *env, jclass, jlong renderer) {
+    SDL_Renderer *r = reinterpret_cast<SDL_Renderer *>(renderer);
+    if (!SDL_RenderClipEnabled(r)) return nullptr;
     SDL_Rect rect{};
-    SDL_GetRenderClipRect(reinterpret_cast<SDL_Renderer *>(renderer), &rect);
+    SDL_GetRenderClipRect(r, &rect);
     return sdl_kmp_jni_new_int_array(env, {rect.x, rect.y, rect.w, rect.h});
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setRenderClipRect)(JNIEnv *env, jclass, jlong renderer,
                                                      jintArray rectArr) {
     std::vector<jint> v;
+    bool ok;
+    SDL_Renderer *r = reinterpret_cast<SDL_Renderer *>(renderer);
     if (!sdl_kmp_jni_read_int_array(env, rectArr, v)) {
-        SDL_SetRenderClipRect(reinterpret_cast<SDL_Renderer *>(renderer), nullptr);
+        ok = SDL_SetRenderClipRect(r, nullptr);
     } else {
         SDL_Rect rect{v[0], v[1], v[2], v[3]};
-        SDL_SetRenderClipRect(reinterpret_cast<SDL_Renderer *>(renderer), &rect);
+        ok = SDL_SetRenderClipRect(r, &rect);
     }
-    return JNI_TRUE;
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jfloatArray) SDLJNI_NAME(getRenderScale)(JNIEnv *env, jclass, jlong renderer) {
@@ -764,26 +783,27 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(renderGeometryRaw)(JNIEnv *env, jclass, jlong 
     jsize xyLen = env->GetArrayLength(xy);
     int vertexCount = static_cast<int>(xyLen / 2);
     if (vertexCount <= 0) return JNI_TRUE;
+    // Cache array lengths before entering any critical section: JNI calls are
+    // not allowed while an array is pinned with GetPrimitiveArrayCritical.
+    jsize colorsLen = colors != nullptr ? env->GetArrayLength(colors) : 0;
+    jsize texCoordsLen = texCoords != nullptr ? env->GetArrayLength(texCoords) : 0;
+    jsize indexCount = indices != nullptr ? env->GetArrayLength(indices) : 0;
     // Critical sections pin instead of copying: 10k quads upload ~1.4 MB of
     // floats per frame and a copy doubled the draw cost.
     jfloat *xyV = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(xy, nullptr));
     if (xyV == nullptr) return JNI_FALSE;
 
     jfloat *colorV = nullptr;
-    if (colors != nullptr && env->GetArrayLength(colors) >= vertexCount * 4) {
+    if (colors != nullptr && colorsLen >= vertexCount * 4) {
         colorV = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(colors, nullptr));
     }
     jfloat *uvV = nullptr;
-    if (texCoords != nullptr && env->GetArrayLength(texCoords) >= vertexCount * 2) {
+    if (texCoords != nullptr && texCoordsLen >= vertexCount * 2) {
         uvV = static_cast<jfloat *>(env->GetPrimitiveArrayCritical(texCoords, nullptr));
     }
     jint *idxV = nullptr;
-    jsize indexCount = 0;
-    if (indices != nullptr) {
-        indexCount = env->GetArrayLength(indices);
-        if (indexCount > 0) {
-            idxV = static_cast<jint *>(env->GetPrimitiveArrayCritical(indices, nullptr));
-        }
+    if (indices != nullptr && indexCount > 0) {
+        idxV = static_cast<jint *>(env->GetPrimitiveArrayCritical(indices, nullptr));
     }
 
     jboolean result = SDL_RenderGeometryRaw(
@@ -930,8 +950,10 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(updateTexture)(JNIEnv *env, jclass, jlong text
 namespace {
 struct SdlKmpLockedTexture {
     void *pixels = nullptr;
-    int pitch = 0;
+    int pitch = 0;      // full texture row stride reported by SDL
+    int width = 0;
     int height = 0;
+    int rowBytes = 0;   // packed row width returned to Kotlin
 };
 
 std::mutex g_lockedTextureMutex;
@@ -942,37 +964,55 @@ std::unordered_map<SDL_Texture *, SdlKmpLockedTexture> g_lockedTextures;
 // lock stays held until unlockTexture, which copies the array back.
 SDLJNI_FUNC(jbyteArray) SDLJNI_NAME(lockTexture)(JNIEnv *env, jclass, jlong texture,
                                                  jintArray rectArr, jintArray outPitch) {
+    SDL_Texture *tex = reinterpret_cast<SDL_Texture *>(texture);
     std::vector<jint> v;
     SDL_Rect rect{};
     SDL_Rect *rectPtr = nullptr;
+    int width = 0;
     int height = 0;
     if (sdl_kmp_jni_read_int_array(env, rectArr, v)) {
         rect = SDL_Rect{v[0], v[1], v[2], v[3]};
         rectPtr = &rect;
+        width = rect.w;
         height = rect.h;
+    } else {
+        float w = 0, h = 0;
+        if (SDL_GetTextureSize(tex, &w, &h)) {
+            width = static_cast<int>(w);
+            height = static_cast<int>(h);
+        }
     }
-    SDL_Texture *tex = reinterpret_cast<SDL_Texture *>(texture);
     void *pixels = nullptr;
     int pitch = 0;
     if (!SDL_LockTexture(tex, rectPtr, &pixels, &pitch)) {
         return nullptr;
     }
-    if (height <= 0) {
-        float w = 0;
-        float h = 0;
-        SDL_GetTextureSize(tex, &w, &h);
-        height = static_cast<int>(h);
+    SDL_PropertiesID props = SDL_GetTextureProperties(tex);
+    SDL_PixelFormat format = static_cast<SDL_PixelFormat>(
+        SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_FORMAT_NUMBER, SDL_PIXELFORMAT_UNKNOWN));
+    const SDL_PixelFormatDetails *details = SDL_GetPixelFormatDetails(format);
+    int bpp = details != nullptr && details->bytes_per_pixel > 0 ? details->bytes_per_pixel : 1;
+    int rowBytes = width * bpp;
+    if (width <= 0 || height <= 0 || rowBytes <= 0 || pitch < rowBytes) {
+        SDL_UnlockTexture(tex);
+        return nullptr;
     }
     {
         std::lock_guard<std::mutex> lock(g_lockedTextureMutex);
-        g_lockedTextures[tex] = SdlKmpLockedTexture{pixels, pitch, height};
+        g_lockedTextures[tex] = SdlKmpLockedTexture{pixels, pitch, width, height, rowBytes};
     }
-    jint pitchValue = pitch;
+    jint pitchValue = rowBytes;
     env->SetIntArrayRegion(outPitch, 0, 1, &pitchValue);
-    jsize byteCount = pitch > 0 && height > 0 ? static_cast<jsize>(pitch) * height : 0;
+    jsize byteCount = static_cast<jsize>(rowBytes) * height;
     jbyteArray result = env->NewByteArray(byteCount);
-    if (result != nullptr && pixels != nullptr && byteCount > 0) {
-        env->SetByteArrayRegion(result, 0, byteCount, static_cast<const jbyte *>(pixels));
+    if (result != nullptr && byteCount > 0) {
+        std::vector<jbyte> packed(static_cast<size_t>(byteCount));
+        const auto *base = static_cast<const Uint8 *>(pixels);
+        for (int y = 0; y < height; ++y) {
+            SDL_memcpy(packed.data() + static_cast<size_t>(y) * rowBytes,
+                       base + static_cast<size_t>(y) * pitch, static_cast<size_t>(rowBytes));
+        }
+        env->SetByteArrayRegion(result, 0, byteCount, packed.data());
     }
     return result;
 }
@@ -991,12 +1031,23 @@ SDLJNI_FUNC(void) SDLJNI_NAME(unlockTexture)(JNIEnv *env, jclass, jlong texture,
             found = true;
         }
     }
-    if (found && pixels != nullptr && locked.pixels != nullptr) {
+    if (found && pixels != nullptr && locked.pixels != nullptr &&
+        locked.rowBytes > 0 && locked.height > 0) {
         jsize count = env->GetArrayLength(pixels);
-        jsize expected = static_cast<jsize>(locked.pitch) * locked.height;
+        jsize expected = static_cast<jsize>(locked.rowBytes) * locked.height;
         if (count > expected) count = expected;
         if (count > 0) {
-            env->GetByteArrayRegion(pixels, 0, count, static_cast<jbyte *>(locked.pixels));
+            std::vector<jbyte> packed(static_cast<size_t>(count));
+            env->GetByteArrayRegion(pixels, 0, count, packed.data());
+            auto *base = static_cast<Uint8 *>(locked.pixels);
+            for (int y = 0; y < locked.height; ++y) {
+                jsize srcOffset = static_cast<jsize>(locked.rowBytes) * y;
+                if (srcOffset >= count) break;
+                jsize remaining = count - srcOffset;
+                jsize rowCount = locked.rowBytes < remaining ? locked.rowBytes : remaining;
+                SDL_memcpy(base + static_cast<size_t>(y) * locked.pitch,
+                           packed.data() + srcOffset, static_cast<size_t>(rowCount));
+            }
         }
     }
     SDL_UnlockTexture(tex);
@@ -1030,9 +1081,9 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(createSurface)(JNIEnv *, jclass, jint width, jint
 }
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(loadBMP)(JNIEnv *env, jclass, jstring path) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
     SDL_Surface *surface = SDL_LoadBMP(p);
-    if (path) env->ReleaseStringUTFChars(path, p);
     return reinterpret_cast<jlong>(surface);
 }
 
@@ -1073,12 +1124,10 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(surfaceFillRect)(JNIEnv *env, jclass, jlong su
         rect = SDL_Rect{v[0], v[1], v[2], v[3]};
         rectPtr = &rect;
     }
-    Uint32 color = SDL_MapRGBA(SDL_GetPixelFormatDetails(
-                                   reinterpret_cast<SDL_Surface *>(surface)->format),
-                               nullptr, static_cast<Uint8>(r), static_cast<Uint8>(g),
-                               static_cast<Uint8>(b), static_cast<Uint8>(a));
-    return SDL_FillSurfaceRect(reinterpret_cast<SDL_Surface *>(surface), rectPtr, color) ? JNI_TRUE
-                                                                                          : JNI_FALSE;
+    SDL_Surface *s = reinterpret_cast<SDL_Surface *>(surface);
+    Uint32 color = SDL_MapSurfaceRGBA(s, static_cast<Uint8>(r), static_cast<Uint8>(g),
+                                      static_cast<Uint8>(b), static_cast<Uint8>(a));
+    return SDL_FillSurfaceRect(s, rectPtr, color) ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(surfaceFillRects)(JNIEnv *env, jclass, jlong surface,
@@ -1089,12 +1138,10 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(surfaceFillRects)(JNIEnv *env, jclass, jlong s
     std::vector<jint> rects;
     rects.resize(static_cast<size_t>(env->GetArrayLength(rectsArr)));
     env->GetIntArrayRegion(rectsArr, 0, static_cast<jsize>(rects.size()), rects.data());
-    Uint32 color = SDL_MapRGBA(SDL_GetPixelFormatDetails(
-                                   reinterpret_cast<SDL_Surface *>(surface)->format),
-                               nullptr, static_cast<Uint8>(r), static_cast<Uint8>(g),
-                               static_cast<Uint8>(b), static_cast<Uint8>(a));
-    return SDL_FillSurfaceRects(reinterpret_cast<SDL_Surface *>(surface),
-                                reinterpret_cast<const SDL_Rect *>(rects.data()), count, color)
+    SDL_Surface *s = reinterpret_cast<SDL_Surface *>(surface);
+    Uint32 color = SDL_MapSurfaceRGBA(s, static_cast<Uint8>(r), static_cast<Uint8>(g),
+                                      static_cast<Uint8>(b), static_cast<Uint8>(a));
+    return SDL_FillSurfaceRects(s, reinterpret_cast<const SDL_Rect *>(rects.data()), count, color)
                ? JNI_TRUE
                : JNI_FALSE;
 }
@@ -1146,9 +1193,9 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(surfaceBlitScaled)(JNIEnv *env, jclass, jlong 
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(surfaceSaveBMP)(JNIEnv *env, jclass, jlong surface, jstring path) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
     bool ok = SDL_SaveBMP(reinterpret_cast<SDL_Surface *>(surface), p);
-    if (path) env->ReleaseStringUTFChars(path, p);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -1323,6 +1370,153 @@ SDLJNI_FUNC(jint) SDLJNI_NAME(eventWheelDirection)(JNIEnv *, jclass, jlong event
     return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->wheel.direction);
 }
 
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventDisplayID)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->display.displayID);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventDisplayData1)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->display.data1);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventDisplayData2)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->display.data2);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventDropWindowID)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->drop.windowID);
+}
+
+SDLJNI_FUNC(jstring) SDLJNI_NAME(eventDropData)(JNIEnv *env, jclass, jlong event) {
+    return sdl_kmp_jni_to_string(env, reinterpret_cast<SDL_Event *>(event)->drop.data);
+}
+
+// All device events store the 32-bit device id in `which` at the same offset.
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventDeviceID)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jdevice.which);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventDeviceButton)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jbutton.button);
+}
+
+SDLJNI_FUNC(jboolean) SDLJNI_NAME(eventDeviceButtonDown)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->jbutton.down ? JNI_TRUE : JNI_FALSE;
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventAxis)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jaxis.axis);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventAxisValue)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jaxis.value);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventBall)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jball.ball);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventBallDX)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jball.xrel);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventBallDY)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jball.yrel);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventHat)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jhat.hat);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventHatValue)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jhat.value);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventGamepadButton)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->gbutton.button);
+}
+
+SDLJNI_FUNC(jboolean) SDLJNI_NAME(eventGamepadButtonDown)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->gbutton.down ? JNI_TRUE : JNI_FALSE;
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventTouchpad)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->gtouchpad.touchpad);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventGamepadFinger)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->gtouchpad.finger);
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventGamepadFingerX)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->gtouchpad.x;
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventGamepadFingerY)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->gtouchpad.y;
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventGamepadFingerPressure)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->gtouchpad.pressure;
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventGamepadSensorType)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->gsensor.sensor);
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventGamepadSensorData)(JNIEnv *, jclass, jlong event, jint index) {
+    if (index < 0 || index >= 3) return 0.0f;
+    return reinterpret_cast<SDL_Event *>(event)->gsensor.data[index];
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventSensorData)(JNIEnv *, jclass, jlong event, jint index) {
+    if (index < 0 || index >= 6) return 0.0f;
+    return reinterpret_cast<SDL_Event *>(event)->sensor.data[index];
+}
+
+SDLJNI_FUNC(jlong) SDLJNI_NAME(eventTouchID)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jlong>(reinterpret_cast<SDL_Event *>(event)->tfinger.touchID);
+}
+
+SDLJNI_FUNC(jlong) SDLJNI_NAME(eventFingerID)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jlong>(reinterpret_cast<SDL_Event *>(event)->tfinger.fingerID);
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventFingerX)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->tfinger.x;
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventFingerY)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->tfinger.y;
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventFingerDX)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->tfinger.dx;
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventFingerDY)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->tfinger.dy;
+}
+
+SDLJNI_FUNC(jfloat) SDLJNI_NAME(eventFingerPressure)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->tfinger.pressure;
+}
+
+SDLJNI_FUNC(jboolean) SDLJNI_NAME(eventAudioCapture)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->adevice.recording ? JNI_TRUE : JNI_FALSE;
+}
+
+SDLJNI_FUNC(jboolean) SDLJNI_NAME(eventClipboardOwner)(JNIEnv *, jclass, jlong event) {
+    return reinterpret_cast<SDL_Event *>(event)->clipboard.owner ? JNI_TRUE : JNI_FALSE;
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventBatteryState)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jbattery.state);
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(eventBatteryPercent)(JNIEnv *, jclass, jlong event) {
+    return static_cast<jint>(reinterpret_cast<SDL_Event *>(event)->jbattery.percent);
+}
+
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(addEventWatch)(JNIEnv *, jclass, jlong id) {
     SDL_EventFilter filter = EventWatchCallback;
     {
@@ -1453,42 +1647,42 @@ SDLJNI_FUNC(jintArray) SDLJNI_NAME(getRGBA)(JNIEnv *env, jclass, jint format, ji
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setHint)(JNIEnv *env, jclass, jstring name, jstring value) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
-    const char *v = value ? env->GetStringUTFChars(value, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
+    std::string vStorage = value ? sdl_kmp_jni_copy_utf8(env, value) : std::string();
+    const char *v = value ? vStorage.c_str() : nullptr;
     bool ok = SDL_SetHint(n, v);
-    if (name) env->ReleaseStringUTFChars(name, n);
-    if (value) env->ReleaseStringUTFChars(value, v);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(getHint)(JNIEnv *env, jclass, jstring name) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     const char *value = SDL_GetHint(n);
     jstring result = sdl_kmp_jni_to_string(env, value);
-    if (name) env->ReleaseStringUTFChars(name, n);
     return result;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(getHintBoolean)(JNIEnv *env, jclass, jstring name,
                                                   jboolean defaultValue) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     bool value = SDL_GetHintBoolean(n, defaultValue == JNI_TRUE);
-    if (name) env->ReleaseStringUTFChars(name, n);
     return value ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(getClipboardText)(JNIEnv *env, jclass) {
     char *text = SDL_GetClipboardText();
     if (text == nullptr) return nullptr;
-    jstring result = env->NewStringUTF(text);
+    jstring result = sdl_kmp_jni_to_string(env, text);
     SDL_free(text);
     return result;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setClipboardText)(JNIEnv *env, jclass, jstring text) {
-    const char *t = text ? env->GetStringUTFChars(text, nullptr) : "";
+    std::string tStorage = text ? sdl_kmp_jni_copy_utf8(env, text) : std::string();
+    const char *t = text ? tStorage.c_str() : "";
     bool ok = SDL_SetClipboardText(t);
-    if (text) env->ReleaseStringUTFChars(text, t);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -1538,11 +1732,11 @@ SDLJNI_FUNC(jstring) SDLJNI_NAME(getRenderDriver)(JNIEnv *env, jclass, jint inde
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(showSimpleMessageBox)(JNIEnv *env, jclass, jstring title,
                                                         jstring message) {
-    const char *t = title ? env->GetStringUTFChars(title, nullptr) : "";
-    const char *m = message ? env->GetStringUTFChars(message, nullptr) : "";
+    std::string tStorage = title ? sdl_kmp_jni_copy_utf8(env, title) : std::string();
+    const char *t = title ? tStorage.c_str() : "";
+    std::string mStorage = message ? sdl_kmp_jni_copy_utf8(env, message) : std::string();
+    const char *m = message ? mStorage.c_str() : "";
     bool ok = SDL_ShowSimpleMessageBox(0, t, m, nullptr);
-    if (title) env->ReleaseStringUTFChars(title, t);
-    if (message) env->ReleaseStringUTFChars(message, m);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -1552,8 +1746,10 @@ SDLJNI_FUNC(jint) SDLJNI_NAME(showMessageBox)(JNIEnv *env, jclass, jint flags, j
     jsize count = env->GetArrayLength(buttonTexts);
     if (count <= 0) return -1;
 
-    const char *t = title ? env->GetStringUTFChars(title, nullptr) : "";
-    const char *m = message ? env->GetStringUTFChars(message, nullptr) : "";
+    std::string tStorage = title ? sdl_kmp_jni_copy_utf8(env, title) : std::string();
+    const char *t = title ? tStorage.c_str() : "";
+    std::string mStorage = message ? sdl_kmp_jni_copy_utf8(env, message) : std::string();
+    const char *m = message ? mStorage.c_str() : "";
 
     std::vector<jint> flagsV;
     std::vector<jint> idsV;
@@ -1564,12 +1760,10 @@ SDLJNI_FUNC(jint) SDLJNI_NAME(showMessageBox)(JNIEnv *env, jclass, jint flags, j
     std::vector<std::string> texts(static_cast<size_t>(count));
     for (jsize i = 0; i < count; i++) {
         jstring s = static_cast<jstring>(env->GetObjectArrayElement(buttonTexts, i));
-        const char *cs = s ? env->GetStringUTFChars(s, nullptr) : "";
+        std::string csStorage = s ? sdl_kmp_jni_copy_utf8(env, s) : std::string();
+        const char *cs = s ? csStorage.c_str() : "";
         texts[static_cast<size_t>(i)] = cs;
-        if (s) {
-            env->ReleaseStringUTFChars(s, cs);
-            env->DeleteLocalRef(s);
-        }
+        if (s) env->DeleteLocalRef(s);
         buttons[static_cast<size_t>(i)].flags = static_cast<SDL_MessageBoxButtonFlags>(flagsV[static_cast<size_t>(i)]);
         buttons[static_cast<size_t>(i)].buttonID = idsV[static_cast<size_t>(i)];
         buttons[static_cast<size_t>(i)].text = texts[static_cast<size_t>(i)].c_str();
@@ -1585,9 +1779,6 @@ SDLJNI_FUNC(jint) SDLJNI_NAME(showMessageBox)(JNIEnv *env, jclass, jint flags, j
     int buttonId = -1;
     bool ok = SDL_ShowMessageBox(&data, &buttonId);
 
-    if (title) env->ReleaseStringUTFChars(title, t);
-    if (message) env->ReleaseStringUTFChars(message, m);
-
     return ok ? buttonId : -1;
 }
 
@@ -1595,74 +1786,75 @@ SDLJNI_FUNC(jint) SDLJNI_NAME(showMessageBox)(JNIEnv *env, jclass, jint flags, j
 // File dialogs
 // ===========================================================================
 
-static bool BuildFilterArray(JNIEnv *env, jobjectArray names, jobjectArray patterns,
-                             std::vector<SDL_DialogFileFilter> &filters,
-                             std::vector<std::string> &nameStorage,
-                             std::vector<std::string> &patternStorage) {
-    if (names == nullptr || patterns == nullptr) return false;
+namespace {
+std::shared_ptr<SdlKmpDialogFilterStorage> BuildFilterArray(JNIEnv *env, jobjectArray names,
+                                                            jobjectArray patterns) {
+    auto storage = std::make_shared<SdlKmpDialogFilterStorage>();
+    if (names == nullptr || patterns == nullptr) return storage;
     jsize count = env->GetArrayLength(names);
-    if (count != env->GetArrayLength(patterns)) return false;
-    if (count <= 0) return false;
-    nameStorage.resize(static_cast<size_t>(count));
-    patternStorage.resize(static_cast<size_t>(count));
-    filters.resize(static_cast<size_t>(count));
+    if (count != env->GetArrayLength(patterns) || count <= 0) return storage;
+    storage->nameStorage.resize(static_cast<size_t>(count));
+    storage->patternStorage.resize(static_cast<size_t>(count));
+    storage->filters.resize(static_cast<size_t>(count));
     for (jsize i = 0; i < count; i++) {
         jstring n = static_cast<jstring>(env->GetObjectArrayElement(names, i));
         jstring p = static_cast<jstring>(env->GetObjectArrayElement(patterns, i));
-        const char *cn = n ? env->GetStringUTFChars(n, nullptr) : "";
-        const char *cp = p ? env->GetStringUTFChars(p, nullptr) : "";
-        nameStorage[static_cast<size_t>(i)] = cn;
-        patternStorage[static_cast<size_t>(i)] = cp;
-        if (n) env->ReleaseStringUTFChars(n, cn);
-        if (p) env->ReleaseStringUTFChars(p, cp);
+        storage->nameStorage[static_cast<size_t>(i)] = sdl_kmp_jni_copy_utf8(env, n);
+        storage->patternStorage[static_cast<size_t>(i)] = sdl_kmp_jni_copy_utf8(env, p);
         if (n) env->DeleteLocalRef(n);
         if (p) env->DeleteLocalRef(p);
-        filters[static_cast<size_t>(i)].name = nameStorage[static_cast<size_t>(i)].c_str();
-        filters[static_cast<size_t>(i)].pattern = patternStorage[static_cast<size_t>(i)].c_str();
+        storage->filters[static_cast<size_t>(i)].name =
+            storage->nameStorage[static_cast<size_t>(i)].c_str();
+        storage->filters[static_cast<size_t>(i)].pattern =
+            storage->patternStorage[static_cast<size_t>(i)].c_str();
     }
-    return true;
+    return storage;
 }
+}  // namespace
 
 SDLJNI_FUNC(void) SDLJNI_NAME(showOpenFileDialog)(JNIEnv *env, jclass, jlong id, jlong window,
                                                   jobjectArray filterNames,
                                                   jobjectArray filterPatterns,
                                                   jstring defaultLocation, jboolean allowMultiple) {
-    std::vector<SDL_DialogFileFilter> filters;
-    std::vector<std::string> nameStorage;
-    std::vector<std::string> patternStorage;
-    BuildFilterArray(env, filterNames, filterPatterns, filters, nameStorage, patternStorage);
-    const char *loc = defaultLocation ? env->GetStringUTFChars(defaultLocation, nullptr) : nullptr;
+    auto filterStorage = BuildFilterArray(env, filterNames, filterPatterns);
+    std::string locStorage = defaultLocation ? sdl_kmp_jni_copy_utf8(env, defaultLocation) : std::string();
+    const char *loc = defaultLocation ? locStorage.c_str() : nullptr;
+    if (!filterStorage->filters.empty()) {
+        std::lock_guard<std::mutex> lock(g_dialogStorageMutex);
+        g_dialogStorage[id] = filterStorage;
+    }
     SDL_ShowOpenFileDialog(DialogCallback, reinterpret_cast<void *>(id),
                            reinterpret_cast<SDL_Window *>(window),
-                           filters.empty() ? nullptr : filters.data(),
-                           static_cast<int>(filters.size()), loc, allowMultiple == JNI_TRUE);
-    if (defaultLocation) env->ReleaseStringUTFChars(defaultLocation, loc);
+                           filterStorage->filters.empty() ? nullptr : filterStorage->filters.data(),
+                           static_cast<int>(filterStorage->filters.size()), loc,
+                           allowMultiple == JNI_TRUE);
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(showSaveFileDialog)(JNIEnv *env, jclass, jlong id, jlong window,
                                                   jobjectArray filterNames,
                                                   jobjectArray filterPatterns,
                                                   jstring defaultLocation) {
-    std::vector<SDL_DialogFileFilter> filters;
-    std::vector<std::string> nameStorage;
-    std::vector<std::string> patternStorage;
-    BuildFilterArray(env, filterNames, filterPatterns, filters, nameStorage, patternStorage);
-    const char *loc = defaultLocation ? env->GetStringUTFChars(defaultLocation, nullptr) : nullptr;
+    auto filterStorage = BuildFilterArray(env, filterNames, filterPatterns);
+    std::string locStorage = defaultLocation ? sdl_kmp_jni_copy_utf8(env, defaultLocation) : std::string();
+    const char *loc = defaultLocation ? locStorage.c_str() : nullptr;
+    if (!filterStorage->filters.empty()) {
+        std::lock_guard<std::mutex> lock(g_dialogStorageMutex);
+        g_dialogStorage[id] = filterStorage;
+    }
     SDL_ShowSaveFileDialog(DialogCallback, reinterpret_cast<void *>(id),
                            reinterpret_cast<SDL_Window *>(window),
-                           filters.empty() ? nullptr : filters.data(),
-                           static_cast<int>(filters.size()), loc);
-    if (defaultLocation) env->ReleaseStringUTFChars(defaultLocation, loc);
+                           filterStorage->filters.empty() ? nullptr : filterStorage->filters.data(),
+                           static_cast<int>(filterStorage->filters.size()), loc);
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(showOpenFolderDialog)(JNIEnv *env, jclass, jlong id, jlong window,
                                                     jstring defaultLocation,
                                                     jboolean allowMultiple) {
-    const char *loc = defaultLocation ? env->GetStringUTFChars(defaultLocation, nullptr) : nullptr;
+    std::string locStorage = defaultLocation ? sdl_kmp_jni_copy_utf8(env, defaultLocation) : std::string();
+    const char *loc = defaultLocation ? locStorage.c_str() : nullptr;
     SDL_ShowOpenFolderDialog(DialogCallback, reinterpret_cast<void *>(id),
                              reinterpret_cast<SDL_Window *>(window), loc,
                              allowMultiple == JNI_TRUE);
-    if (defaultLocation) env->ReleaseStringUTFChars(defaultLocation, loc);
 }
 
 // ===========================================================================
@@ -1671,9 +1863,9 @@ SDLJNI_FUNC(void) SDLJNI_NAME(showOpenFolderDialog)(JNIEnv *env, jclass, jlong i
 
 SDLJNI_FUNC(void) SDLJNI_NAME(logMessage)(JNIEnv *env, jclass, jint category, jint priority,
                                           jstring message) {
-    const char *m = message ? env->GetStringUTFChars(message, nullptr) : "";
+    std::string mStorage = message ? sdl_kmp_jni_copy_utf8(env, message) : std::string();
+    const char *m = message ? mStorage.c_str() : "";
     SDL_LogMessage(category, static_cast<SDL_LogPriority>(priority), "%s", m);
-    if (message) env->ReleaseStringUTFChars(message, m);
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(setLogPriority)(JNIEnv *, jclass, jint category, jint priority) {
@@ -1708,18 +1900,18 @@ SDLJNI_FUNC(jstring) SDLJNI_NAME(basePath)(JNIEnv *env, jclass) {
     // SDL caches this string and frees it in SDL_Quit; it is not caller-owned.
     const char *path = SDL_GetBasePath();
     if (path == nullptr) return nullptr;
-    return env->NewStringUTF(path);
+    return sdl_kmp_jni_to_string(env, path);
 }
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(getPrefPath)(JNIEnv *env, jclass, jstring orgName,
                                               jstring appName) {
-    const char *org = orgName ? env->GetStringUTFChars(orgName, nullptr) : nullptr;
-    const char *app = appName ? env->GetStringUTFChars(appName, nullptr) : nullptr;
+    std::string orgStorage = orgName ? sdl_kmp_jni_copy_utf8(env, orgName) : std::string();
+    const char *org = orgName ? orgStorage.c_str() : nullptr;
+    std::string appStorage = appName ? sdl_kmp_jni_copy_utf8(env, appName) : std::string();
+    const char *app = appName ? appStorage.c_str() : nullptr;
     char *path = SDL_GetPrefPath(org, app);
-    if (orgName) env->ReleaseStringUTFChars(orgName, org);
-    if (appName) env->ReleaseStringUTFChars(appName, app);
     if (path == nullptr) return nullptr;
-    jstring result = env->NewStringUTF(path);
+    jstring result = sdl_kmp_jni_to_string(env, path);
     SDL_free(const_cast<char *>(path));
     return result;
 }
@@ -1728,30 +1920,30 @@ SDLJNI_FUNC(jstring) SDLJNI_NAME(getUserFolder)(JNIEnv *env, jclass, jint folder
     // SDL caches this string and frees it in SDL_Quit; it is not caller-owned.
     const char *path = SDL_GetUserFolder(static_cast<SDL_Folder>(folder));
     if (path == nullptr) return nullptr;
-    return env->NewStringUTF(path);
+    return sdl_kmp_jni_to_string(env, path);
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(createDirectory)(JNIEnv *env, jclass, jstring path) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
     bool ok = SDL_CreateDirectory(p);
-    if (path) env->ReleaseStringUTFChars(path, p);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(removePath)(JNIEnv *env, jclass, jstring path) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
     bool ok = SDL_RemovePath(p);
-    if (path) env->ReleaseStringUTFChars(path, p);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(renamePath)(JNIEnv *env, jclass, jstring oldPath,
                                               jstring newPath) {
-    const char *o = oldPath ? env->GetStringUTFChars(oldPath, nullptr) : nullptr;
-    const char *n = newPath ? env->GetStringUTFChars(newPath, nullptr) : nullptr;
+    std::string oStorage = oldPath ? sdl_kmp_jni_copy_utf8(env, oldPath) : std::string();
+    const char *o = oldPath ? oStorage.c_str() : nullptr;
+    std::string nStorage = newPath ? sdl_kmp_jni_copy_utf8(env, newPath) : std::string();
+    const char *n = newPath ? nStorage.c_str() : nullptr;
     bool ok = SDL_RenamePath(o, n);
-    if (oldPath) env->ReleaseStringUTFChars(oldPath, o);
-    if (newPath) env->ReleaseStringUTFChars(newPath, n);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -1762,8 +1954,8 @@ SDLJNI_FUNC(jintArray) SDLJNI_NAME(powerInfo)(JNIEnv *env, jclass) {
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(openURL)(JNIEnv *env, jclass, jstring url) {
-    const char *u = url ? env->GetStringUTFChars(url, nullptr) : nullptr;
+    std::string uStorage = url ? sdl_kmp_jni_copy_utf8(env, url) : std::string();
+    const char *u = url ? uStorage.c_str() : nullptr;
     bool ok = SDL_OpenURL(u);
-    if (url) env->ReleaseStringUTFChars(url, u);
     return ok ? JNI_TRUE : JNI_FALSE;
 }

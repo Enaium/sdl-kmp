@@ -32,7 +32,11 @@
 
 bool SDL_kmp_SetError(const char *message)
 {
-    return SDL_SetError("%s", message);
+    // SDL_SetError always returns false (its return value mirrors failure for
+    // the `return SDL_SetError(...)` idiom), while our binding reports
+    // whether the message was stored.
+    SDL_SetError("%s", message);
+    return true;
 }
 
 #include <SDL3/SDL_render.h>

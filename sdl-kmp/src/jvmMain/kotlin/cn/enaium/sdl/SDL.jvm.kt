@@ -122,7 +122,142 @@ private fun SDLEventRaw.toSDLEvent(): SDLEvent {
                 y = Jni.eventWheelY(event.ptr),
                 direction = Jni.eventWheelDirection(event.ptr),
             )
-        else -> SDLEvent.Unknown(timestamp = type.toULong(), type = type)
+        in SDLEventType.DISPLAY_FIRST..SDLEventType.DISPLAY_LAST ->
+            SDLEvent.Display(
+                timestamp = timestamp,
+                displayId = Jni.eventDisplayID(event.ptr),
+                type = type,
+                data1 = Jni.eventDisplayData1(event.ptr),
+                data2 = Jni.eventDisplayData2(event.ptr),
+            )
+        SDLEventType.DROP_FILE, SDLEventType.DROP_TEXT ->
+            SDLEvent.Drop(
+                timestamp = timestamp,
+                windowId = Jni.eventDropWindowID(event.ptr),
+                type = type,
+                file = Jni.eventDropData(event.ptr) ?: "",
+            )
+        SDLEventType.JOYSTICK_ADDED, SDLEventType.JOYSTICK_REMOVED ->
+            SDLEvent.JoyDevice(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                type = type,
+            )
+        SDLEventType.JOYSTICK_AXIS_MOTION ->
+            SDLEvent.JoyAxis(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                axis = Jni.eventAxis(event.ptr),
+                value = Jni.eventAxisValue(event.ptr).toShort(),
+            )
+        SDLEventType.JOYSTICK_BALL_MOTION ->
+            SDLEvent.JoyBall(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                ball = Jni.eventBall(event.ptr),
+                dx = Jni.eventBallDX(event.ptr),
+                dy = Jni.eventBallDY(event.ptr),
+            )
+        SDLEventType.JOYSTICK_HAT_MOTION ->
+            SDLEvent.JoyHat(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                hat = Jni.eventHat(event.ptr),
+                value = Jni.eventHatValue(event.ptr).toUByte(),
+            )
+        SDLEventType.JOYSTICK_BUTTON_DOWN, SDLEventType.JOYSTICK_BUTTON_UP ->
+            SDLEvent.JoyButton(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                button = Jni.eventDeviceButton(event.ptr),
+                down = Jni.eventDeviceButtonDown(event.ptr),
+            )
+        SDLEventType.JOYSTICK_BATTERY_UPDATED ->
+            SDLEvent.JoyBattery(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                state = Jni.eventBatteryState(event.ptr),
+                percent = Jni.eventBatteryPercent(event.ptr),
+            )
+        SDLEventType.GAMEPAD_ADDED, SDLEventType.GAMEPAD_REMOVED ->
+            SDLEvent.GamepadDevice(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                type = type,
+            )
+        SDLEventType.GAMEPAD_AXIS_MOTION ->
+            SDLEvent.GamepadAxis(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                axis = Jni.eventAxis(event.ptr),
+                value = Jni.eventAxisValue(event.ptr).toShort(),
+            )
+        SDLEventType.GAMEPAD_BUTTON_DOWN, SDLEventType.GAMEPAD_BUTTON_UP ->
+            SDLEvent.GamepadButton(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                button = Jni.eventGamepadButton(event.ptr),
+                down = Jni.eventGamepadButtonDown(event.ptr),
+            )
+        SDLEventType.GAMEPAD_TOUCHPAD_DOWN, SDLEventType.GAMEPAD_TOUCHPAD_MOTION,
+        SDLEventType.GAMEPAD_TOUCHPAD_UP ->
+            SDLEvent.GamepadTouchpad(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                touchpad = Jni.eventTouchpad(event.ptr),
+                finger = Jni.eventGamepadFinger(event.ptr),
+                down = type == SDLEventType.GAMEPAD_TOUCHPAD_DOWN,
+                x = Jni.eventGamepadFingerX(event.ptr),
+                y = Jni.eventGamepadFingerY(event.ptr),
+                pressure = Jni.eventGamepadFingerPressure(event.ptr),
+            )
+        SDLEventType.GAMEPAD_SENSOR_UPDATE ->
+            SDLEvent.GamepadSensor(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                sensor = Jni.eventGamepadSensorType(event.ptr),
+                data = FloatArray(3) { Jni.eventGamepadSensorData(event.ptr, it) },
+            )
+        SDLEventType.SENSOR_UPDATE ->
+            SDLEvent.SensorUpdate(
+                timestamp = timestamp,
+                sensorId = Jni.eventDeviceID(event.ptr).toUInt().toULong(),
+                data = FloatArray(6) { Jni.eventSensorData(event.ptr, it) },
+            )
+        SDLEventType.CAMERA_DEVICE_ADDED, SDLEventType.CAMERA_DEVICE_REMOVED,
+        SDLEventType.CAMERA_DEVICE_APPROVED, SDLEventType.CAMERA_DEVICE_DENIED ->
+            SDLEvent.CameraDevice(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                type = type,
+            )
+        SDLEventType.FINGER_DOWN, SDLEventType.FINGER_UP, SDLEventType.FINGER_MOTION ->
+            SDLEvent.TouchFinger(
+                timestamp = timestamp,
+                touchId = Jni.eventTouchID(event.ptr).toULong(),
+                fingerId = Jni.eventFingerID(event.ptr).toULong(),
+                type = type,
+                x = Jni.eventFingerX(event.ptr),
+                y = Jni.eventFingerY(event.ptr),
+                dx = Jni.eventFingerDX(event.ptr),
+                dy = Jni.eventFingerDY(event.ptr),
+                pressure = Jni.eventFingerPressure(event.ptr),
+            )
+        SDLEventType.AUDIO_DEVICE_ADDED, SDLEventType.AUDIO_DEVICE_REMOVED,
+        SDLEventType.AUDIO_DEVICE_FORMAT_CHANGED ->
+            SDLEvent.AudioDevice(
+                timestamp = timestamp,
+                deviceId = Jni.eventDeviceID(event.ptr),
+                isCapture = Jni.eventAudioCapture(event.ptr),
+                type = type,
+            )
+        SDLEventType.CLIPBOARD_UPDATE ->
+            SDLEvent.ClipboardUpdate(
+                timestamp = timestamp,
+                owner = Jni.eventClipboardOwner(event.ptr),
+            )
+        SDLEventType.RENDER_TARGETS_RESET -> SDLEvent.RenderTargetsReset(timestamp)
+        else -> SDLEvent.Unknown(timestamp = timestamp, type = type)
     }
 }
 
@@ -244,7 +379,7 @@ internal class JvmSDLWindow internal constructor(ptr: Long) : SDLWindow {
     override var minimumSize: SDLPoint?
         get() {
             val s = Jni.getWindowMinimumSize(ptr)
-            return SDLPoint(s[0], s[1])
+            return if (s[0] == 0 && s[1] == 0) null else SDLPoint(s[0], s[1])
         }
         set(value) {
             Jni.setWindowMinimumSize(ptr, value?.x ?: 0, value?.y ?: 0)
@@ -253,7 +388,7 @@ internal class JvmSDLWindow internal constructor(ptr: Long) : SDLWindow {
     override var maximumSize: SDLPoint?
         get() {
             val s = Jni.getWindowMaximumSize(ptr)
-            return SDLPoint(s[0], s[1])
+            return if (s[0] == 0 && s[1] == 0) null else SDLPoint(s[0], s[1])
         }
         set(value) {
             Jni.setWindowMaximumSize(ptr, value?.x ?: 0, value?.y ?: 0)
@@ -289,7 +424,9 @@ internal class JvmSDLWindow internal constructor(ptr: Long) : SDLWindow {
     }
 
     override var aspectRatio: SDLFloatPoint?
-        get() = Jni.getWindowAspectRatio(ptr)?.let { SDLFloatPoint(it[0], it[1]) }
+        get() = Jni.getWindowAspectRatio(ptr)
+            ?.takeIf { it[0] != 0f || it[1] != 0f }
+            ?.let { SDLFloatPoint(it[0], it[1]) }
         set(value) {
             Jni.setWindowAspectRatio(ptr, value?.x ?: 0f, value?.y ?: 0f)
         }
@@ -355,7 +492,7 @@ internal class JvmSDLRenderer internal constructor(ptr: Long) : SDLRenderer {
 
     override var clipRect: SDLRect?
         get() {
-            val r = Jni.getRenderClipRect(ptr)
+            val r = Jni.getRenderClipRect(ptr) ?: return null
             return SDLRect(r[0], r[1], r[2], r[3])
         }
         set(value) {
@@ -387,7 +524,9 @@ internal class JvmSDLRenderer internal constructor(ptr: Long) : SDLRenderer {
         get() {
             val texture = Jni.getRenderTarget(ptr)
             if (texture == 0L) return null
-            return JvmSDLTexture(texture, this)
+            // SDL_GetRenderTarget returns a borrowed handle; closing the
+            // wrapper must not destroy the caller's texture.
+            return JvmSDLTexture(texture, this, owned = false)
         }
         set(value) {
             Jni.setRenderTarget(ptr, (value as? JvmSDLTexture)?.ptr ?: 0L)
@@ -942,7 +1081,7 @@ actual object SDL {
     ) {
         val id = dialogNextId.getAndIncrement()
         dialogCallbacks[id] = callback
-        val window = windowId?.let { Jni.getWindowFromID(it) } ?: 0L
+        val window = windowId?.let { Jni.getWindowFromID(it) }?.takeIf { it != 0L } ?: 0L
         val names = filters.map { it.name }.toTypedArray()
         val patterns = filters.map { it.pattern }.toTypedArray()
         try {
@@ -996,7 +1135,8 @@ actual object SDL {
         }
 
     actual fun warpMouseInWindow(windowId: Int, x: Float, y: Float) {
-        val window = Jni.getWindowFromID(windowId) ?: return
+        val window = Jni.getWindowFromID(windowId)
+        if (window == 0L) return
         Jni.warpMouseInWindow(window, x, y)
     }
 
@@ -1101,12 +1241,14 @@ actual object SDL {
     actual fun glGetAttribute(attr: Int): Int? = Jni.glGetAttribute(attr)?.get(0)
 
     actual fun glCreateContext(windowId: Int): ULong {
-        val window = Jni.getWindowFromID(windowId) ?: return 0uL
+        val window = Jni.getWindowFromID(windowId)
+        if (window == 0L) return 0uL
         return Jni.glCreateContext(window).toULong()
     }
 
     actual fun glMakeCurrent(windowId: Int, context: ULong): Boolean {
-        val window = Jni.getWindowFromID(windowId) ?: return false
+        val window = Jni.getWindowFromID(windowId)
+        if (window == 0L) return false
         return Jni.glMakeCurrent(window, context.toLong())
     }
 
@@ -1123,7 +1265,8 @@ actual object SDL {
         get() = Jni.glGetSwapInterval()?.get(0)
 
     actual fun glSwapWindow(windowId: Int): Boolean {
-        val window = Jni.getWindowFromID(windowId) ?: return false
+        val window = Jni.getWindowFromID(windowId)
+        if (window == 0L) return false
         return Jni.glSwapWindow(window)
     }
 
@@ -1149,7 +1292,8 @@ actual object SDL {
         get() = Jni.vulkanGetInstanceExtensions()?.toList() ?: emptyList()
 
     actual fun vulkanCreateSurface(windowId: Int, instance: ULong): ULong {
-        val window = Jni.getWindowFromID(windowId) ?: return 0uL
+        val window = Jni.getWindowFromID(windowId)
+        if (window == 0L) return 0uL
         return Jni.vulkanCreateSurface(window, instance.toLong()).toULong()
     }
 
@@ -1212,6 +1356,7 @@ private fun DoubleArray.toCommon(): SDLDisplayMode =
 internal class JvmSDLTexture internal constructor(
     ptr: Long,
     internal val renderer: JvmSDLRenderer,
+    private val owned: Boolean = true,
 ) : SDLTexture {
 
     internal var texture: Long = ptr
@@ -1296,7 +1441,7 @@ internal class JvmSDLTexture internal constructor(
         val t = texture
         if (t == 0L) return
         texture = 0L
-        Jni.destroyTexture(t)
+        if (owned) Jni.destroyTexture(t)
     }
 }
 
@@ -1307,6 +1452,7 @@ internal class JvmSDLTexture internal constructor(
 internal class JvmSDLSurface internal constructor(
     ptr: Long,
     internal val owned: Boolean,
+    private val onRelease: (() -> Unit)? = null,
 ) : cn.enaium.sdl.SDLSurface {
 
     internal var surface: Long = ptr
@@ -1398,6 +1544,7 @@ internal class JvmSDLSurface internal constructor(
         if (owned) {
             Jni.destroySurface(s)
         }
+        onRelease?.invoke()
     }
 }
 

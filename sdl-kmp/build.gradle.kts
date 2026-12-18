@@ -477,8 +477,8 @@ mavenPublishing {
 
         licenses {
             license {
-                name.set("Zlib")
-                url.set("https://opensource.org/license/zlib")
+                name.set("MIT")
+                url.set("https://opensource.org/license/mit")
                 distribution.set("repo")
             }
         }
@@ -517,7 +517,15 @@ fun emsdkPath(): String {
 }
 
 val wasmEmsdk = emsdkPath()
-val wasmEmcc = File(wasmEmsdk, "upstream/emscripten/emcc")
+val wasmEmcc: File = run {
+    val dir = File(wasmEmsdk, "upstream/emscripten")
+    if (hostOs.isWindows) {
+        listOf(File(dir, "emcc.bat"), File(dir, "emcc.py"))
+            .firstOrNull { it.isFile } ?: File(dir, "emcc.py")
+    } else {
+        File(dir, "emcc")
+    }
+}
 val wasmToolchain = File(wasmEmsdk, "upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")
 val wasmSdlDir = projectDir.resolve("wasm")
 val wasmSdlOutput = layout.buildDirectory.dir("wasmSdl").get().asFile
@@ -527,7 +535,9 @@ val wasmSdlOutput = layout.buildDirectory.dir("wasmSdl").get().asFile
 fun wasmEnv(): Map<String, String> {
     val pythonDir = File(wasmEmsdk, "python").listFiles()?.firstOrNull { it.isDirectory }
     return if (pythonDir != null) {
-        mapOf("PATH" to "${pythonDir.absolutePath}/bin:${System.getenv("PATH")}")
+        val pythonBin = File(pythonDir, if (hostOs.isWindows) "Scripts" else "bin").takeIf { it.isDirectory }
+            ?: File(pythonDir, "bin")
+        mapOf("PATH" to "${pythonBin.absolutePath}${File.pathSeparator}${System.getenv("PATH")}")
     } else {
         emptyMap()
     }
@@ -543,14 +553,35 @@ tasks.register<Exec>("configureWasmSdl") {
     environment(wasmEnv())
     // A toolchain file disables the generator's normal make discovery, so the
     // make program must be passed explicitly (emcmake does the same).
-    val makeProgram = if (hostOs.isWindows) "nmake" else "/usr/bin/make"
+    val ninjaOnWindows = if (hostOs.isWindows) {
+        listOf(
+            File(wasmEmsdk, "upstream/emscripten/ninja.exe"),
+            File(wasmEmsdk, "ninja/ninja.exe"),
+        ).firstOrNull { it.isFile }?.absolutePath
+    } else {
+        null
+    }
+    val makeProgram = if (hostOs.isWindows) {
+        // Prefer the Ninja that ships with emsdk; fall back to nmake when it
+        // is absent (requires an MSVC developer environment).
+        ninjaOnWindows ?: "nmake"
+    } else {
+        "/usr/bin/make"
+    }
     commandLine(
-        cmakeExecutable, wasmSdlDir.absolutePath,
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DCMAKE_TOOLCHAIN_FILE=${wasmToolchain.absolutePath}",
-        "-DCMAKE_MAKE_PROGRAM=${makeProgram}",
-        "-DSDL_SOURCE_DIR=${sdlDir.absolutePath}",
-        "-DSDL3_KMP_OUTPUT_DIR=${wasmSdlOutput.absolutePath}",
+        buildList {
+            add(cmakeExecutable)
+            add(wasmSdlDir.absolutePath)
+            if (ninjaOnWindows != null) {
+                add("-G")
+                add("Ninja")
+            }
+            add("-DCMAKE_BUILD_TYPE=Release")
+            add("-DCMAKE_TOOLCHAIN_FILE=${wasmToolchain.absolutePath}")
+            add("-DCMAKE_MAKE_PROGRAM=$makeProgram")
+            add("-DSDL_SOURCE_DIR=${sdlDir.absolutePath}")
+            add("-DSDL3_KMP_OUTPUT_DIR=${wasmSdlOutput.absolutePath}")
+        },
     )
 }
 
@@ -586,17 +617,24 @@ tasks.register<Exec>("linkWasmSdl") {
             .map { it.value }
             .distinct()
             .joinToString(",") { "_$it" }
+        val emccCommand = if (hostOs.isWindows && wasmEmcc.extension.equals("bat", ignoreCase = true)) {
+            listOf("cmd", "/c", wasmEmcc.absolutePath)
+        } else {
+            listOf(wasmEmcc.absolutePath)
+        }
         commandLine(
-            wasmEmcc.absolutePath, wasmSdlDir.resolve("sdl_wasm_shim.c").absolutePath,
-            File(wasmSdlOutput, "libSDL3.a").absolutePath,
-            "-I${sdlDir.absolutePath}/include",
-            "-o", File(wasmSdlOutput, "sdl_wasm.js").absolutePath,
-            "-sMODULARIZE=1", "-sEXPORT_NAME=SDLModule", "-sEXPORT_ES6=1",
-            "-sEXPORTED_FUNCTIONS=${exports},_malloc,_free",
-            "-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8,HEAP32,HEAPU32,HEAP16,HEAPU16,HEAPF32,HEAPF64,HEAP8,requestFullscreen",
-            "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=67108864",
-            "-sENVIRONMENT=web,worker,node", "-sFILESYSTEM=1", "-sMAX_WEBGL_VERSION=2", "--no-entry",
-            "--js-library", wasmSdlDir.resolve("emscripten_overrides.js").absolutePath,
+            emccCommand + listOf(
+                wasmSdlDir.resolve("sdl_wasm_shim.c").absolutePath,
+                File(wasmSdlOutput, "libSDL3.a").absolutePath,
+                "-I${sdlDir.absolutePath}/include",
+                "-o", File(wasmSdlOutput, "sdl_wasm.js").absolutePath,
+                "-sMODULARIZE=1", "-sEXPORT_NAME=SDLModule", "-sEXPORT_ES6=1",
+                "-sEXPORTED_FUNCTIONS=${exports},_malloc,_free",
+                "-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8,HEAPU8,HEAP32,HEAPU32,HEAP16,HEAPU16,HEAPF32,HEAPF64,HEAP8,requestFullscreen",
+                "-sALLOW_MEMORY_GROWTH=1", "-sINITIAL_MEMORY=67108864",
+                "-sENVIRONMENT=web,worker,node", "-sFILESYSTEM=1", "-sMAX_WEBGL_VERSION=2", "--no-entry",
+                "--js-library", wasmSdlDir.resolve("emscripten_overrides.js").absolutePath,
+            )
         )
     }
     inputs.file(wasmSdlDir.resolve("sdl_wasm_shim.c"))
@@ -646,7 +684,7 @@ tasks.register("assembleWasmNpm") {
               "name": "@enaium/sdl-kmp",
               "version": "$npmPackageVersion",
               "description": "Emscripten-compiled SDL3 module and JS glue for the sdl-kmp wasmJs target",
-              "license": "Zlib",
+              "license": "MIT",
               "type": "module",
               "exports": {
                 ".": "./sdl_kmp_glue.js",

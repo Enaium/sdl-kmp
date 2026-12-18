@@ -209,12 +209,29 @@ private class JvmVulkanRenderer(private val window: SDLWindow) : GpuRenderer {
                 .queueFamilyIndex(queueFamily)
                 .pQueuePriorities(stack.floats(1.0f))
             VkDeviceQueueCreateInfo.nqueueCount(queueInfos.get(0).address(), 1)
-            val deviceExtensions = stack.mallocPointer(1).put(0, stack.UTF8("VK_KHR_swapchain"))
+            // Enable VK_KHR_portability_subset when advertised (MoltenVK
+            // requires it to be enabled whenever the physical device has it).
+            val wantedExtensions = mutableListOf("VK_KHR_swapchain")
+            val extCount = stack.mallocInt(1)
+            VK10.vkEnumerateDeviceExtensionProperties(physical, null as CharSequence?, extCount, null)
+            if (extCount.get(0) > 0) {
+                val availableExts = VkExtensionProperties.calloc(extCount.get(0), stack)
+                VK10.vkEnumerateDeviceExtensionProperties(physical, null as CharSequence?, extCount, availableExts)
+                for (i in 0 until extCount.get(0)) {
+                    if (availableExts.get(i).extensionNameString() == "VK_KHR_portability_subset") {
+                        wantedExtensions.add("VK_KHR_portability_subset")
+                        break
+                    }
+                }
+            }
+            val deviceExtensions = stack.mallocPointer(wantedExtensions.size)
+            wantedExtensions.forEachIndexed { i, name -> deviceExtensions.put(i, stack.UTF8(name)) }
             val dci = VkDeviceCreateInfo.calloc(stack)
                 .sType(VK10.VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
                 .pQueueCreateInfos(queueInfos)
                 .ppEnabledExtensionNames(deviceExtensions)
             VkDeviceCreateInfo.nqueueCreateInfoCount(dci.address(), 1)
+            VkDeviceCreateInfo.nenabledExtensionCount(dci.address(), wantedExtensions.size)
             val devicePtr = stack.callocPointer(1)
             check(VK10.vkCreateDevice(physical, dci, null, devicePtr) == VK10.VK_SUCCESS)
             device = VkDevice(devicePtr.get(0), physical, dci)
@@ -390,13 +407,22 @@ private class JvmVulkanRenderer(private val window: SDLWindow) : GpuRenderer {
     }
 
     private fun createSwapchain() {
+        VK10.vkDeviceWaitIdle(device)
+        imageViews.forEach { VK10.vkDestroyImageView(device, it, null) }
+        framebuffers.forEach { VK10.vkDestroyFramebuffer(device, it, null) }
+        imageViews.clear()
+        framebuffers.clear()
+        if (swapchain != 0L) {
+            KHRSwapchain.vkDestroySwapchainKHR(device, swapchain, null)
+            swapchain = 0L
+        }
         MemoryStack.stackPush().use { stack ->
             val caps = VkSurfaceCapabilitiesKHR.calloc(stack)
             KHRSurface.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, caps)
             val currentExtent = caps.currentExtent()
             if (currentExtent.width() == 0xFFFFFFFF.toInt() || currentExtent.height() == 0xFFFFFFFF.toInt()) {
-                swapchainWidth = window.size.x
-                swapchainHeight = window.size.y
+                swapchainWidth = window.sizeInPixels.x
+                swapchainHeight = window.sizeInPixels.y
             } else {
                 swapchainWidth = currentExtent.width()
                 swapchainHeight = currentExtent.height()
@@ -427,11 +453,6 @@ private class JvmVulkanRenderer(private val window: SDLWindow) : GpuRenderer {
             val imgPtr = stack.mallocLong(count.get(0))
             KHRSwapchain.vkGetSwapchainImagesKHR(device, swapchain, count, imgPtr)
             for (i in 0 until count.get(0)) images.add(imgPtr.get(i))
-
-            imageViews.forEach { VK10.vkDestroyImageView(device, it, null) }
-            framebuffers.forEach { VK10.vkDestroyFramebuffer(device, it, null) }
-            imageViews.clear()
-            framebuffers.clear()
 
             val iv = VkImageViewCreateInfo.calloc(stack)
                 .sType(VK10.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
@@ -493,7 +514,7 @@ private class JvmVulkanRenderer(private val window: SDLWindow) : GpuRenderer {
                     imageIndex,
                 )
             }
-            if (result != VK10.VK_SUCCESS) return false
+            if (result != VK10.VK_SUCCESS && result != KHRSwapchain.VK_SUBOPTIMAL_KHR) return false
             currentImage = imageIndex.get(0)
 
             val cmd = commandBuffer ?: return false

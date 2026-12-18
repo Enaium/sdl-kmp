@@ -7,17 +7,18 @@ compilerOpts = -std=c11 -DSDL_MAIN_HANDLED
 # klib and applied when the consumer's final binary is linked.
 # The SDL3 static library references these frameworks/system libraries.
 linkerOpts.osx = -framework Foundation -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework Metal -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework ForceFeedback -framework Security -framework Cocoa -framework Carbon -framework IOKit -framework GameController -framework CoreBluetooth -framework UserNotifications -weak_framework CoreHaptics -weak_framework UniformTypeIdentifiers
-linkerOpts.ios = -framework Foundation -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework Metal -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework Security -framework UIKit -framework OpenGLES -framework GameController -framework CoreBluetooth -framework UserNotifications -framework CoreMotion -weak_framework CoreHaptics -weak_framework UniformTypeIdentifiers
-linkerOpts.tvos = -framework Foundation -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework Metal -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework Security -framework UIKit -framework GameController -framework CoreBluetooth -framework UserNotifications -framework CoreMotion -weak_framework CoreHaptics -weak_framework UniformTypeIdentifiers
+linkerOpts.ios = -framework Foundation -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework Metal -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework Security -framework UIKit -framework OpenGLES -framework GameController -framework CoreBluetooth -framework UserNotifications -framework CoreMotion -weak_framework CoreHaptics -weak_framework UniformTypeIdentifiers
+linkerOpts.tvos = -framework Foundation -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework Metal -framework CoreAudio -framework AudioToolbox -framework AVFoundation -framework CoreMedia -framework Security -framework UIKit -framework GameController -framework CoreBluetooth -framework UserNotifications -framework CoreMotion -weak_framework CoreHaptics -weak_framework UniformTypeIdentifiers
 linkerOpts.linux = -lm -ldl -lpthread
 # Windows system libraries SDL3 references, mirroring `sdl_link_dependency(base
 # LIBS ...)` in SDL's CMakeLists (plus comdlg32). K/N links them against the
 # MinGW sysroot that ships with the compiler; missing entries (e.g. hid) fail
 # the final link with undefined HidD_*/HidP_* symbols.
 linkerOpts.mingw = -luser32 -lgdi32 -lwinmm -limm32 -lole32 -loleaut32 -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -lhid -lmincore -lcomdlg32
-# Android: SDL3's android drivers reference the NDK system libraries. Most are
-# provided by the Kotlin/Native android sysroot; EGL/GLES/OpenSLES/AAudio come
-# from the NDK, so consumers must add the NDK's <abi>/lib directory to the
-# linker search path (the sdl-kmp build passes it for the androidNative
-# targets it produces).
-linkerOpts.android = -landroid -llog -lEGL -lGLESv1_CM -lGLESv2 -lOpenSLES -laaudio -ldl -lm
+# Android: SDL3's android drivers reference the NDK system libraries EGL,
+# GLES and OpenSLES, which the Kotlin/Native Android sysroot provides. AAudio
+# is loaded dynamically by SDL (no -laaudio; the API-21 sysroot lacks it and
+# linking it would fail to load on Android < 8). The compiler-rt builtins
+# embedded in libSDL3.a overlap with K/N's bundled libgcc on some ABIs (e.g.
+# __sync_* on armv7); allow duplicate definitions in consuming binaries too.
+linkerOpts.android = -landroid -llog -lEGL -lGLESv1_CM -lGLESv2 -lOpenSLES -ldl -lm -Wl,--allow-multiple-definition

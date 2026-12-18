@@ -22,24 +22,6 @@
 
 package cn.enaium.sdl
 
-/**
- * Bytes per texel for a [SDLGPUTextureFormat] value (0 for compressed/unknown).
- *
- * Stored on [JvmSDLGPUTexture] so [upload] can convert SDL3's
- * `pixels_per_row` (which counts *pixels*, not bytes) from the caller's
- * byte-based row stride.
- */
-private fun bytesPerPixelOf(format: Int): Int = when (format) {
-    SDLGPUTextureFormat.A8_UNORM, SDLGPUTextureFormat.R8_UNORM -> 1
-    SDLGPUTextureFormat.R8G8_UNORM, SDLGPUTextureFormat.R16_UNORM,
-    SDLGPUTextureFormat.B5G6R5_UNORM, SDLGPUTextureFormat.B5G5R5A1_UNORM,
-    SDLGPUTextureFormat.B4G4R4A4_UNORM -> 2
-    SDLGPUTextureFormat.R8G8B8A8_UNORM, SDLGPUTextureFormat.B8G8R8A8_UNORM,
-    SDLGPUTextureFormat.R10G10B10A2_UNORM, SDLGPUTextureFormat.R16G16_UNORM -> 4
-    SDLGPUTextureFormat.R16G16B16A16_UNORM -> 8
-    else -> 0
-}
-
 // =========================================================================
 // JVM (JNI) GPU handles
 // =========================================================================
@@ -92,7 +74,10 @@ internal class JvmSDLGPUComputePipeline internal constructor(ptr: Long, private 
 internal class JvmSDLGPUTexture internal constructor(
     ptr: Long,
     private val device: JvmSDLGPUDevice,
-    internal val bytesPerPixel: Int,
+    internal val blockSize: Int,
+    internal val blockWidth: Int = 1,
+    internal val blockHeight: Int = 1,
+    private val owned: Boolean = true,
 ) : SDLGPUTexture {
 
     private var ptrValue: Long = ptr
@@ -110,7 +95,7 @@ internal class JvmSDLGPUTexture internal constructor(
         val texture = ptrValue
         if (texture == 0L) return
         ptrValue = 0L
-        Jni.gpuReleaseTexture(device.check(), texture)
+        if (owned) Jni.gpuReleaseTexture(device.check(), texture)
     }
 }
 
@@ -195,6 +180,12 @@ internal class JvmSDLGPURenderPass internal constructor(ptr: Long) : SDLGPURende
         if (it == 0L) throw IllegalStateException("SDL GPU render pass is closed")
     }
 
+    // SDL_BindGPUFragmentSamplers always takes combined texture+sampler
+    // bindings. Track each slot so separate texture/sampler calls can fill in
+    // the missing half instead of passing null pointers backends dereference.
+    private val boundTextures = HashMap<Int, Long>()
+    private val boundSamplers = HashMap<Int, Long>()
+
     override fun bindGraphicsPipeline(pipeline: SDLGPUGraphicsPipeline) {
         val p = (pipeline as? JvmSDLGPUGraphicsPipeline)?.ptr
             ?: throw IllegalArgumentException("pipeline is not a JVM SDL GPU pipeline")
@@ -222,20 +213,56 @@ internal class JvmSDLGPURenderPass internal constructor(ptr: Long) : SDLGPURende
 
     override fun bindGraphicsSamplers(slot: Int, vararg samplers: SDLGPUSampler) {
         if (samplers.isEmpty()) return
-        val ptrs = LongArray(samplers.size) { i -> samplers[i].ptr }
-        Jni.gpuBindFragmentSamplers(check(), slot, LongArray(ptrs.size), ptrs)
+        val textures = LongArray(samplers.size)
+        val samplerPtrs = LongArray(samplers.size)
+        for (i in samplers.indices) {
+            val index = slot + i
+            val sampler = samplers[i].ptr
+            if (sampler == 0L) throw IllegalArgumentException("sampler is not a JVM SDL GPU sampler")
+            val texture = boundTextures[index]
+                ?: throw IllegalStateException(
+                    "no texture bound at fragment slot $index; use bindGraphicsTextureSamplers or call bindGraphicsTextures first",
+                )
+            textures[i] = texture
+            samplerPtrs[i] = sampler
+            boundSamplers[index] = sampler
+        }
+        Jni.gpuBindFragmentSamplers(check(), slot, textures, samplerPtrs)
     }
 
     override fun bindGraphicsTextures(slot: Int, vararg textures: SDLGPUTexture) {
         if (textures.isEmpty()) return
-        val ptrs = LongArray(textures.size) { i -> textures[i].ptr }
-        Jni.gpuBindFragmentSamplers(check(), slot, ptrs, LongArray(ptrs.size))
+        val texturePtrs = LongArray(textures.size)
+        val samplers = LongArray(textures.size)
+        for (i in textures.indices) {
+            val index = slot + i
+            val texture = textures[i].ptr
+            if (texture == 0L) throw IllegalArgumentException("texture is not a JVM SDL GPU texture")
+            val sampler = boundSamplers[index]
+                ?: throw IllegalStateException(
+                    "no sampler bound at fragment slot $index; use bindGraphicsTextureSamplers or call bindGraphicsSamplers first",
+                )
+            texturePtrs[i] = texture
+            samplers[i] = sampler
+            boundTextures[index] = texture
+        }
+        Jni.gpuBindFragmentSamplers(check(), slot, texturePtrs, samplers)
     }
 
     override fun bindGraphicsTextureSamplers(slot: Int, vararg bindings: Pair<SDLGPUTexture, SDLGPUSampler>) {
         if (bindings.isEmpty()) return
-        val textures = LongArray(bindings.size) { i -> bindings[i].first.ptr }
-        val samplers = LongArray(bindings.size) { i -> bindings[i].second.ptr }
+        val textures = LongArray(bindings.size)
+        val samplers = LongArray(bindings.size)
+        for (i in bindings.indices) {
+            val t = bindings[i].first.ptr
+            val sp = bindings[i].second.ptr
+            if (t == 0L) throw IllegalArgumentException("texture is not a JVM SDL GPU texture")
+            if (sp == 0L) throw IllegalArgumentException("sampler is not a JVM SDL GPU sampler")
+            textures[i] = t
+            samplers[i] = sp
+            boundTextures[slot + i] = t
+            boundSamplers[slot + i] = sp
+        }
         Jni.gpuBindFragmentSamplers(check(), slot, textures, samplers)
     }
 
@@ -250,6 +277,7 @@ internal class JvmSDLGPURenderPass internal constructor(ptr: Long) : SDLGPURende
     }
 
     override fun pushVertexUniformData(slot: Int, data: ByteArray) {
+        if (data.isEmpty()) return
         Jni.gpuPushVertexUniformData(check(), slot, data)
     }
 
@@ -309,6 +337,7 @@ internal class JvmSDLGPUComputePass internal constructor(
     }
 
     override fun pushUniformData(slot: Int, data: ByteArray) {
+        if (data.isEmpty()) return
         Jni.gpuPushComputeUniformData(commandBuffer.check(), slot, data)
     }
 
@@ -359,6 +388,7 @@ internal class JvmSDLGPUCommandBuffer internal constructor(ptr: Long, private va
     }
 
     override fun pushVertexUniformData(slot: Int, data: ByteArray) {
+        if (data.isEmpty()) return
         Jni.gpuPushVertexUniformData(check(), slot, data)
     }
 
@@ -368,7 +398,8 @@ internal class JvmSDLGPUCommandBuffer internal constructor(ptr: Long, private va
 
     override fun uploadToBuffer(buffer: SDLGPUBuffer, data: ByteArray, offset: Int): Boolean {
         val b = buffer.ptr
-        if (offset + data.size > buffer.size) return false
+        if (offset < 0 || offset > buffer.size || data.size > buffer.size - offset) return false
+        if (data.isEmpty()) return true
         return Jni.gpuUploadToBufferInCmd(device.check(), check(), b, data, offset)
     }
 
@@ -474,26 +505,20 @@ internal class JvmSDLGPUDevice internal constructor(ptr: Long) : SDLGPUDevice {
             ?: throw IllegalArgumentException("command buffer is not a JVM SDL GPU command buffer")
         val w = (window as? JvmSDLWindow)?.ptr ?: throw IllegalArgumentException("window is not a JVM SDL window")
         val result = Jni.gpuWaitAndAcquireSwapchainTexture(cmd, w) ?: return null
+        val format = Jni.gpuGetSwapchainTextureFormat(check(), w)
         return SDLGPUWindowTexture(
-            texture = result[0].takeIf { it != 0L }?.let { JvmSDLGPUTexture(it, this@JvmSDLGPUDevice, 0) },
-            srcRect = SDLRect(0, 0, result[1].toInt(), result[2].toInt()),
-        )
-    }
-
-    override fun acquireSwapchainTexture(window: SDLWindow): SDLGPUWindowTexture? {
-        val w = (window as? JvmSDLWindow)?.ptr ?: throw IllegalArgumentException("window is not a JVM SDL window")
-        val cmd = Jni.gpuAcquireCommandBuffer(check())
-        if (cmd == 0L) return null
-        val result = Jni.gpuWaitAndAcquireSwapchainTexture(cmd, w)
-        // Note: the texture is only usable through the command buffer it was
-        // acquired on; like the native backend, the buffer is left unsubmitted
-        // (submitting it here would present an empty frame).
-        if (result == null) {
-            Jni.gpuCancelCommandBuffer(cmd)
-            return null
-        }
-        return SDLGPUWindowTexture(
-            texture = result[0].takeIf { it != 0L }?.let { JvmSDLGPUTexture(it, this@JvmSDLGPUDevice, 0) },
+            // The swapchain texture is managed by SDL and must not be released
+            // by the user, so the wrapper is non-owning.
+            texture = result[0].takeIf { it != 0L }?.let {
+                JvmSDLGPUTexture(
+                    it,
+                    this@JvmSDLGPUDevice,
+                    blockSize = Jni.gpuTextureFormatTexelBlockSize(format),
+                    blockWidth = Jni.gpuTextureFormatBlockWidth(format),
+                    blockHeight = Jni.gpuTextureFormatBlockHeight(format),
+                    owned = false,
+                )
+            },
             srcRect = SDLRect(0, 0, result[1].toInt(), result[2].toInt()),
         )
     }
@@ -512,9 +537,14 @@ internal class JvmSDLGPUDevice internal constructor(ptr: Long) : SDLGPUDevice {
         )
         if (texture == 0L) {
             return null
-        } else {
-            return JvmSDLGPUTexture(texture, this@JvmSDLGPUDevice, bytesPerPixelOf(createInfo.format))
         }
+        return JvmSDLGPUTexture(
+            texture,
+            this@JvmSDLGPUDevice,
+            blockSize = Jni.gpuTextureFormatTexelBlockSize(createInfo.format),
+            blockWidth = Jni.gpuTextureFormatBlockWidth(createInfo.format),
+            blockHeight = Jni.gpuTextureFormatBlockHeight(createInfo.format),
+        )
     }
 
     override fun createBuffer(createInfo: SDLGPUBufferCreateInfo): SDLGPUBuffer? {
@@ -646,7 +676,11 @@ internal class JvmSDLGPUDevice internal constructor(ptr: Long) : SDLGPUDevice {
 
     override fun adoptTexture(rawPtr: Long, bytesPerPixel: Int): SDLGPUTexture {
         if (rawPtr == 0L) throw IllegalArgumentException("cannot adopt a null texture")
-        return JvmSDLGPUTexture(rawPtr, this@JvmSDLGPUDevice, bytesPerPixel)
+        return JvmSDLGPUTexture(
+            rawPtr,
+            this@JvmSDLGPUDevice,
+            blockSize = bytesPerPixel.coerceAtLeast(0),
+        )
     }
 
     override fun beginCommandBuffer(): SDLGPUCommandBuffer? {
@@ -696,14 +730,23 @@ internal class JvmSDLGPUDevice internal constructor(ptr: Long) : SDLGPUDevice {
     override fun waitForIdle(): Boolean = Jni.gpuWaitForGPUIdle(check())
 
     internal fun uploadToBuffer(buffer: JvmSDLGPUBuffer, data: ByteArray, offset: Int): Boolean {
-        if (offset + data.size > buffer.size) return false
+        if (offset < 0 || offset > buffer.size || data.size > buffer.size - offset) return false
+        if (data.isEmpty()) return true
         return Jni.gpuUploadToBuffer(check(), buffer.ptr, data, offset)
     }
 
     internal fun uploadToTexture(texture: JvmSDLGPUTexture, data: ByteArray, bytesPerRow: Int, x: Int, y: Int, width: Int, height: Int): Boolean {
-        // SDL3's pixels_per_row counts *pixels*, not bytes.
-        val bpp = if (texture.bytesPerPixel > 0) texture.bytesPerPixel else 1
-        return Jni.gpuUploadToTexture(check(), texture.ptr, data, bytesPerRow / bpp, x, y, width, height)
+        if (data.isEmpty()) return true
+        if (width <= 0 || height <= 0 || bytesPerRow <= 0 || x < 0 || y < 0) return false
+        val blockSize = texture.blockSize
+        if (blockSize <= 0 || bytesPerRow % blockSize != 0) return false
+        val rows = (height + texture.blockHeight - 1) / texture.blockHeight
+        if (data.size.toLong() < bytesPerRow.toLong() * rows) return false
+        // SDL3's pixels_per_row counts pixels (or compressed blocks for
+        // block-compressed formats), not bytes.
+        val pixelsPerRow = bytesPerRow.toLong() / blockSize * texture.blockWidth
+        if (pixelsPerRow <= 0 || pixelsPerRow < width || pixelsPerRow > Int.MAX_VALUE) return false
+        return Jni.gpuUploadToTexture(check(), texture.ptr, data, pixelsPerRow.toInt(), x, y, width, height)
     }
 
     /** Copies the texture's [width]x[height] region back to the CPU (RGBA8), blocking on a fence. */

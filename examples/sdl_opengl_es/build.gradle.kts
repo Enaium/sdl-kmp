@@ -62,26 +62,6 @@ fun androidNdkPath(): String? {
         ?.absolutePath
 }
 
-// Kotlin/Native's own Android toolchain sysroot (api 26) ships the NDK stub
-// libraries (libEGL, libGLESv2, ...) that the GLES demo references at link
-// time. Point -L at the per-ABI directory so libmain.so links without an
-// extra NDK install.
-fun konanAndroidLibDir(abi: String): String? {
-    val konanData = System.getenv("KONAN_DATA_DIR")
-        ?: providers.gradleProperty("konan.data.dir").getOrElse("${System.getProperty("user.home")}/.konan")
-    val toolchain = File(konanData, "dependencies").listFiles()
-        ?.firstOrNull { it.isDirectory && it.name.matches(Regex("target-toolchain-.*-android_ndk")) }
-        ?: return null
-    val triple = when (abi) {
-        "arm64-v8a" -> "aarch64-linux-android"
-        "armeabi-v7a" -> "arm-linux-androideabi"
-        "x86_64" -> "x86_64-linux-android"
-        "x86" -> "i686-linux-android"
-        else -> return null
-    }
-    return "$toolchain/sysroot/usr/lib/$triple/26"
-}
-
 fun canBuildNativeTarget(targetName: String): Boolean {
     return when {
         hostOs.isMacOsX && targetName == "macosArm64" -> true
@@ -121,28 +101,16 @@ kotlin {
     // static library is linked in from the sdl-kmp klib; the Kotlin/Native
     // android sysroot provides the NDK system libraries it references.
     androidNativeArm64 {
-        binaries.sharedLib("main") {
-            konanAndroidLibDir("arm64-v8a")?.let { linkerOpts("-L$it") }
-            linkerOpts("-Wl,--allow-multiple-definition")
-        }
+        binaries.sharedLib("main")
     }
     androidNativeArm32 {
-        binaries.sharedLib("main") {
-            konanAndroidLibDir("armeabi-v7a")?.let { linkerOpts("-L$it") }
-            linkerOpts("-Wl,--allow-multiple-definition")
-        }
+        binaries.sharedLib("main")
     }
     androidNativeX64 {
-        binaries.sharedLib("main") {
-            konanAndroidLibDir("x86_64")?.let { linkerOpts("-L$it") }
-            linkerOpts("-Wl,--allow-multiple-definition")
-        }
+        binaries.sharedLib("main")
     }
     androidNativeX86 {
-        binaries.sharedLib("main") {
-            konanAndroidLibDir("x86")?.let { linkerOpts("-L$it") }
-            linkerOpts("-Wl,--allow-multiple-definition")
-        }
+        binaries.sharedLib("main")
     }
 
     sourceSets {
@@ -189,12 +157,14 @@ kotlin {
                     project.file("src/nativeMain/cinterop"),
                     rootProject.file("SDL/include"),
                 )
-                extraOpts(
-                    "-libraryPath",
-                    layout.buildDirectory.dir("native/$targetName").get().asFile.absolutePath,
-                    "-staticLibrary",
-                    "libsdl_kmp_gles.a",
-                )
+                if (canBuildNativeTarget(targetName)) {
+                    extraOpts(
+                        "-libraryPath",
+                        layout.buildDirectory.dir("native/$targetName").get().asFile.absolutePath,
+                        "-staticLibrary",
+                        "libsdl_kmp_gles.a",
+                    )
+                }
             }
         }
     }
@@ -283,12 +253,14 @@ fun registerNativeBuildTasks(targetName: String, cmakeFlags: List<String> = empt
         commandLine(cmakeExecutable, "--build", ".", "--config", "Release")
     }
 
-    tasks.matching {
-        it.name.startsWith("cinteropGles") &&
-                it.name.endsWith(targetName.replaceFirstChar { c -> c.uppercase() })
-    }.configureEach {
-        dependsOn(buildTask)
-        inputs.file(outputDir.resolve("libsdl_kmp_gles.a"))
+    if (canBuildNativeTarget(targetName)) {
+        tasks.matching {
+            it.name.startsWith("cinteropGles") &&
+                    it.name.endsWith(targetName.replaceFirstChar { c -> c.uppercase() })
+        }.configureEach {
+            dependsOn(buildTask)
+            inputs.file(outputDir.resolve("libsdl_kmp_gles.a"))
+        }
     }
 }
 

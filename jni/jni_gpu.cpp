@@ -42,6 +42,35 @@ SDLJNI_FUNC(jstring) SDLJNI_NAME(gpuGetDriver)(JNIEnv *env, jclass, jint index) 
     return sdl_kmp_jni_to_string(env, SDL_GetGPUDriver(index));
 }
 
+SDLJNI_FUNC(jint) SDLJNI_NAME(gpuTextureFormatTexelBlockSize)(JNIEnv *, jclass, jint format) {
+    return static_cast<jint>(
+        SDL_GPUTextureFormatTexelBlockSize(static_cast<SDL_GPUTextureFormat>(format)));
+}
+
+// SDL does not expose the block dimensions publicly; derive them from the
+// public texture-format size helper (block-compressed formats only).
+static Uint32 SdlKmpGpuTextureBlockDim(SDL_GPUTextureFormat format, bool width) {
+    if (SDL_GPUTextureFormatTexelBlockSize(format) == 0) return 1;
+    Uint32 previous = 0;
+    for (Uint32 n = 1; n <= 16; n++) {
+        Uint32 size = width ? SDL_CalculateGPUTextureFormatSize(format, n, 1, 1)
+                            : SDL_CalculateGPUTextureFormatSize(format, 1, n, 1);
+        if (n > 1 && size > previous) return n - 1;
+        previous = size;
+    }
+    return 16;
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(gpuTextureFormatBlockWidth)(JNIEnv *, jclass, jint format) {
+    return static_cast<jint>(
+        SdlKmpGpuTextureBlockDim(static_cast<SDL_GPUTextureFormat>(format), true));
+}
+
+SDLJNI_FUNC(jint) SDLJNI_NAME(gpuTextureFormatBlockHeight)(JNIEnv *, jclass, jint format) {
+    return static_cast<jint>(
+        SdlKmpGpuTextureBlockDim(static_cast<SDL_GPUTextureFormat>(format), false));
+}
+
 SDLJNI_FUNC(jlong) SDLJNI_NAME(gpuCreateDevice)(JNIEnv *, jclass, jint formats, jboolean debugMode) {
     return reinterpret_cast<jlong>(SDL_CreateGPUDevice(static_cast<SDL_GPUShaderFormat>(formats),
                                                        debugMode == JNI_TRUE, nullptr));
@@ -556,7 +585,8 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(gpuCreateShader)(JNIEnv *env, jclass, jlong devic
     if (len <= 0) return 0;
     std::vector<jbyte> buffer(static_cast<size_t>(len));
     env->GetByteArrayRegion(code, 0, len, buffer.data());
-    const char *entry = entryPoint ? env->GetStringUTFChars(entryPoint, nullptr) : "";
+    std::string entryStorage = entryPoint ? sdl_kmp_jni_copy_utf8(env, entryPoint) : std::string();
+    const char *entry = entryPoint ? entryStorage.c_str() : "";
     SDL_GPUShaderCreateInfo info{};
     info.code_size = static_cast<size_t>(len);
     info.code = reinterpret_cast<const Uint8 *>(buffer.data());
@@ -568,7 +598,6 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(gpuCreateShader)(JNIEnv *env, jclass, jlong devic
     info.num_storage_buffers = static_cast<Uint32>(numStorageBuffers);
     info.num_uniform_buffers = static_cast<Uint32>(numUniformBuffers);
     SDL_GPUShader *shader = SDL_CreateGPUShader(reinterpret_cast<SDL_GPUDevice *>(device), &info);
-    if (entryPoint) env->ReleaseStringUTFChars(entryPoint, entry);
     return reinterpret_cast<jlong>(shader);
 }
 
@@ -656,7 +685,16 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(gpuCreateSampler)(JNIEnv *, jclass, jlong device,
     info.address_mode_u = static_cast<SDL_GPUSamplerAddressMode>(addressModeU);
     info.address_mode_v = static_cast<SDL_GPUSamplerAddressMode>(addressModeV);
     info.address_mode_w = static_cast<SDL_GPUSamplerAddressMode>(addressModeW);
-    info.max_anisotropy = maxAnisotropy;
+    info.min_lod = 0.0f;
+    info.max_lod = 1000.0f;
+    bool enableAnisotropy = maxAnisotropy > 1.0f;
+    info.enable_anisotropy = enableAnisotropy;
+    if (enableAnisotropy) {
+        float clamped = maxAnisotropy < 1.0f ? 1.0f : (maxAnisotropy > 16.0f ? 16.0f : maxAnisotropy);
+        info.max_anisotropy = clamped;
+    } else {
+        info.max_anisotropy = 1.0f;
+    }
     return reinterpret_cast<jlong>(
         SDL_CreateGPUSampler(reinterpret_cast<SDL_GPUDevice *>(device), &info));
 }
@@ -672,7 +710,8 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(gpuCreateComputePipeline)(
     if (len <= 0) return 0;
     std::vector<jbyte> buffer(static_cast<size_t>(len));
     env->GetByteArrayRegion(code, 0, len, buffer.data());
-    const char *entry = entryPoint ? env->GetStringUTFChars(entryPoint, nullptr) : "";
+    std::string entryStorage = entryPoint ? sdl_kmp_jni_copy_utf8(env, entryPoint) : std::string();
+    const char *entry = entryPoint ? entryStorage.c_str() : "";
     SDL_GPUComputePipelineCreateInfo info{};
     info.code_size = static_cast<size_t>(len);
     info.code = reinterpret_cast<const Uint8 *>(buffer.data());
@@ -689,7 +728,6 @@ SDLJNI_FUNC(jlong) SDLJNI_NAME(gpuCreateComputePipeline)(
     info.threadcount_z = static_cast<Uint32>(threadcountZ);
     SDL_GPUComputePipeline *pipeline = SDL_CreateGPUComputePipeline(
         reinterpret_cast<SDL_GPUDevice *>(device), &info);
-    if (entryPoint) env->ReleaseStringUTFChars(entryPoint, entry);
     return reinterpret_cast<jlong>(pipeline);
 }
 
@@ -781,6 +819,11 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToBuffer)(JNIEnv *env, jclass, jlong 
         return JNI_FALSE;
     }
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    if (pass == nullptr) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        SDL_ReleaseGPUTransferBuffer(dev, transfer);
+        return JNI_FALSE;
+    }
     SDL_GPUTransferBufferLocation src{};
     src.transfer_buffer = transfer;
     src.offset = 0;
@@ -790,9 +833,9 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToBuffer)(JNIEnv *env, jclass, jlong 
     region.size = static_cast<Uint32>(len);
     SDL_UploadToGPUBuffer(pass, &src, &region, false);
     SDL_EndGPUCopyPass(pass);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(dev, transfer);
-    return JNI_TRUE;
+    return submitted ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToTexture)(JNIEnv *env, jclass, jlong device,
@@ -825,6 +868,11 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToTexture)(JNIEnv *env, jclass, jlong
         return JNI_FALSE;
     }
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    if (pass == nullptr) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        SDL_ReleaseGPUTransferBuffer(dev, transfer);
+        return JNI_FALSE;
+    }
     SDL_GPUTextureTransferInfo src{};
     src.transfer_buffer = transfer;
     src.offset = 0;
@@ -841,9 +889,9 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToTexture)(JNIEnv *env, jclass, jlong
     region.d = 1;
     SDL_UploadToGPUTexture(pass, &src, &region, false);
     SDL_EndGPUCopyPass(pass);
-    SDL_SubmitGPUCommandBuffer(cmd);
+    bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(dev, transfer);
-    return JNI_TRUE;
+    return submitted ? JNI_TRUE : JNI_FALSE;
 }
 
 // Uploads into the buffer with a copy pass inside the GIVEN command buffer
@@ -880,6 +928,10 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(gpuUploadToBufferInCmd)(JNIEnv *env, jclass, j
     SDL_UnmapGPUTransferBuffer(dev, transfer);
 
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    if (pass == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(dev, transfer);
+        return JNI_FALSE;
+    }
     SDL_GPUTransferBufferLocation src{};
     src.transfer_buffer = transfer;
     src.offset = 0;
@@ -911,6 +963,11 @@ SDLJNI_FUNC(jbyteArray) SDLJNI_NAME(gpuDownloadFromTexture)(JNIEnv *env, jclass,
         return nullptr;
     }
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(cmd);
+    if (pass == nullptr) {
+        SDL_CancelGPUCommandBuffer(cmd);
+        SDL_ReleaseGPUTransferBuffer(dev, transfer);
+        return nullptr;
+    }
     SDL_GPUTextureRegion region{};
     region.texture = reinterpret_cast<SDL_GPUTexture *>(texture);
     region.mip_level = 0;

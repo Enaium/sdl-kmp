@@ -93,7 +93,8 @@ export async function initSdlKmp(options = {}) {
     globalThis.sdl_kmp_SetError = (m) => { const p = allocStr(m); const r = Module._sdl_kmp_SetError(p); freeStr(p); return r; };
     setRet('sdl_kmp_GetVersion');
     globalThis.sdl_kmp_GetRevision = () => readCString(Module._sdl_kmp_GetRevision());
-    setRet('sdl_kmp_GetTicks');
+    setRet('sdl_kmp_GetTicksHi');
+    setRet('sdl_kmp_GetTicksLo');
     setRet('sdl_kmp_PerfCounterHi');
     setRet('sdl_kmp_PerfCounterLo');
     setRet('sdl_kmp_PerfFreqHi');
@@ -147,7 +148,8 @@ export async function initSdlKmp(options = {}) {
         R32[0] = Module.HEAP32[b >> 2]; R32[1] = Module.HEAP32[(b + 4) >> 2];
         free(b);
     };
-    setRet('sdl_kmp_GetWindowFlags');
+    setRet('sdl_kmp_GetWindowFlagsLo');
+    setRet('sdl_kmp_GetWindowFlagsHi');
     setRet('sdl_kmp_GetDisplayForWindow');
     setRet('sdl_kmp_GetWindowOpacity');
     setRet('sdl_kmp_SetWindowOpacity');
@@ -193,6 +195,8 @@ export async function initSdlKmp(options = {}) {
     setRet('sdl_kmp_GetWindowSurface');
     setRet('sdl_kmp_SetWindowIcon');
     setRet('sdl_kmp_GetWindowFromID');
+    setRet('sdl_kmp_GetKeyboardFocusWindowID');
+    setRet('sdl_kmp_GetMouseFocusWindowID');
 
     /* ------------------------------------------------------------------
      * Displays
@@ -488,6 +492,7 @@ export async function initSdlKmp(options = {}) {
         free(b);
     };
     setRet('sdl_kmp_OpenAudioDevice');
+    setRet('sdl_kmp_IsAudioDevicePlayback');
     setRet('sdl_kmp_OpenAudioDeviceStream');
     setRet('sdl_kmp_CreateAudioStream');
     setRet('sdl_kmp_AudioDevicePaused');
@@ -568,6 +573,7 @@ export async function initSdlKmp(options = {}) {
     setRet('sdl_kmp_WarpMouseInWindow');
     setRet('sdl_kmp_CaptureMouse');
     setRet('sdl_kmp_ShowCursor');
+    setRet('sdl_kmp_HideCursor');
     setRet('sdl_kmp_TextInputActive');
     setRet('sdl_kmp_StartTextInput');
     setRet('sdl_kmp_StopTextInput');
@@ -641,7 +647,9 @@ export async function initSdlKmp(options = {}) {
     setRet('sdl_kmp_GamepadHasSensor');
     globalThis.sdl_kmp_GetGamepadSensorData = (g, type) => {
         const b = malloc(12);
-        R32[3] = Module._sdl_kmp_GetGamepadSensorData(g, type, b, 3);
+        Module.HEAPU8.fill(0, b, b + 12);
+        const rc = Module._sdl_kmp_GetGamepadSensorData(g, type, b, 3);
+        R32[3] = rc;
         RF32[0] = Module.HEAPF32[b >> 2]; RF32[1] = Module.HEAPF32[(b + 4) >> 2]; RF32[2] = Module.HEAPF32[(b + 8) >> 2];
         free(b);
     };
@@ -664,7 +672,7 @@ export async function initSdlKmp(options = {}) {
         free(b);
     };
     globalThis.sdl_kmp_OpenURL = (u) => { const c = allocStr(u); const r = Module._sdl_kmp_OpenURL(c); freeStr(c); return r; };
-    globalThis.sdl_kmp_ShowSimpleMessageBox = (t, m) => { const p = allocStr(t), q = allocStr(m); const r = Module._sdl_kmp_ShowSimpleMessageBox(p, q); freeStr(p); freeStr(q); return r; };
+    globalThis.sdl_kmp_ShowSimpleMessageBox = (flags, t, m) => { const p = allocStr(t), q = allocStr(m); const r = Module._sdl_kmp_ShowSimpleMessageBox(flags, p, q); freeStr(p); freeStr(q); return r; };
     globalThis.sdl_kmp_ShowMessageBox = (flags, title, msg, bflags, bids, btexts, count) => {
         const t = allocStr(title), m = allocStr(msg);
         const fbuf = malloc(count * 4), ibuf = malloc(count * 4);
@@ -765,9 +773,15 @@ export async function initSdlKmp(options = {}) {
      * Properties
      * ------------------------------------------------------------------ */
     setRet('sdl_kmp_CreateProperties');
-    globalThis.sdl_kmp_SetProperty = (p, n, v) => { const a = allocStr(n); const r = Module._sdl_kmp_SetProperty(p, a, BigInt(v)); freeStr(a); return r; };
+    globalThis.sdl_kmp_SetProperty = (p, n, lo, hi) => { const a = allocStr(n); const r = Module._sdl_kmp_SetProperty(p, a, lo, hi); freeStr(a); return r; };
     globalThis.sdl_kmp_SetStringProperty = (p, n, v) => { const a = allocStr(n), b = v === null ? 0 : allocStr(v); const r = Module._sdl_kmp_SetStringProperty(p, a, b); freeStr(a); freeStr(b); return r; };
-    globalThis.sdl_kmp_GetProperty = (p, n, d) => { const a = allocStr(n); const r = Number(Module._sdl_kmp_GetProperty(p, a, BigInt(d))); freeStr(a); return r; };
+    globalThis.sdl_kmp_GetProperty = (p, n, defLo, defHi) => {
+        const a = allocStr(n);
+        const b = malloc(8);
+        Module._sdl_kmp_GetProperty(p, a, defLo, defHi, b, b + 4);
+        R32[0] = Module.HEAP32[b >> 2]; R32[1] = Module.HEAP32[(b + 4) >> 2];
+        free(b); freeStr(a);
+    };
     globalThis.sdl_kmp_GetStringProperty = (p, n) => { const a = allocStr(n); const r = readCString(Module._sdl_kmp_GetStringProperty(p, a)); freeStr(a); return r; };
     globalThis.sdl_kmp_HasProperty = (p, n) => { const a = allocStr(n); const r = Module._sdl_kmp_HasProperty(p, a); freeStr(a); return r; };
     globalThis.sdl_kmp_DeleteProperty = (p, n) => { const a = allocStr(n); const r = Module._sdl_kmp_DeleteProperty(p, a); freeStr(a); return r; };
@@ -803,18 +817,22 @@ export async function initSdlKmp(options = {}) {
     setRet('sdl_kmp_AcquireCameraFrame');
     setRet('sdl_kmp_ReleaseCameraFrame');
     setRet('sdl_kmp_CloseCamera');
+    setRet('sdl_kmp_GetCameraID');
     setRet('sdl_kmp_RefreshSensors');
     setRet('sdl_kmp_GetSensorDevice');
     globalThis.sdl_kmp_GetSensorDeviceName = (id) => readCString(Module._sdl_kmp_GetSensorDeviceName(id));
     setRet('sdl_kmp_GetSensorDeviceType');
     setRet('sdl_kmp_OpenSensor');
     setRet('sdl_kmp_CloseSensor');
+    setRet('sdl_kmp_GetSensorID');
     globalThis.sdl_kmp_GetSensorName = (s) => readCString(Module._sdl_kmp_GetSensorName(s));
     setRet('sdl_kmp_GetSensorType');
     globalThis.sdl_kmp_GetSensorData = (s, out) => {
-        const b = malloc(out.byteLength || 1);
+        const len = out.byteLength || 1;
+        const b = malloc(len);
+        Module.HEAPU8.fill(0, b, b + len);
         const rc = Module._sdl_kmp_GetSensorData(s, b, out.byteLength >> 2);
-        out.set(Module.HEAPF32.subarray(b >> 2, (b >> 2) + (out.byteLength >> 2)));
+        if (rc) out.set(Module.HEAPF32.subarray(b >> 2, (b >> 2) + (out.byteLength >> 2)));
         free(b);
         return rc;
     };

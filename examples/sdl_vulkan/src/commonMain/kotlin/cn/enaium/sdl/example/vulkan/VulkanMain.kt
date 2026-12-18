@@ -70,7 +70,7 @@ fun runExample() {
         flags = SDLWindowFlags.VULKAN or SDLWindowFlags.RESIZABLE,
     ).use { window ->
         val renderer = try {
-            createGpuRenderer(window, window.size.x, window.size.y)
+            createGpuRenderer(window, window.sizeInPixels.x, window.sizeInPixels.y)
         } catch (t: Throwable) {
             println("Vulkan renderer creation failed: ${t.message}")
             println("last SDL error: ${SDL.error()}")
@@ -95,7 +95,7 @@ fun runExample() {
                     }
                 }
 
-                if (!r.render(window.size.x, window.size.y)) {
+                if (!r.render(window.sizeInPixels.x, window.sizeInPixels.y)) {
                     println("render failed: ${SDL.error()}")
                     running = false
                 }

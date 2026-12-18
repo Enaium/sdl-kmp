@@ -29,6 +29,7 @@ import cnames.structs.SDL_Camera
 import cnames.structs.SDL_Condition
 import cnames.structs.SDL_Gamepad
 import cnames.structs.SDL_GPUCommandBuffer
+import cnames.structs.SDL_GPUComputePipeline
 import cnames.structs.SDL_GPUBuffer
 import cnames.structs.SDL_GPUDevice
 import cnames.structs.SDL_GPUFence
@@ -148,6 +149,10 @@ val SDLGPUShader.nativePtr: CPointer<SDL_GPUShader>?
 
 /** The typed cinterop `SDL_GPUGraphicsPipeline` pointer of this pipeline, or null once closed. */
 val SDLGPUGraphicsPipeline.nativePtr: CPointer<SDL_GPUGraphicsPipeline>?
+    get() = ptr.typedPointer()
+
+/** The typed cinterop `SDL_GPUComputePipeline` pointer of this pipeline, or null once closed. */
+val SDLGPUComputePipeline.nativePtr: CPointer<SDL_GPUComputePipeline>?
     get() = ptr.typedPointer()
 
 /** The typed cinterop `SDL_GPUSampler` pointer of this sampler, or null once closed. */

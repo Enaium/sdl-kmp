@@ -29,7 +29,11 @@ import org.khronos.webgl.toInt8Array
 import kotlin.js.ExperimentalJsExport
 
 /** SDL_Surface backed by the Emscripten SDL3 module. */
-internal class WasmSurface(handle: Int, private val owned: Boolean) : SDLSurface {
+internal class WasmSurface(
+    handle: Int,
+    private val owned: Boolean,
+    private val onRelease: (() -> Unit)? = null,
+) : SDLSurface {
     internal var surface: Int = handle
 
     override var ptr: Long
@@ -119,6 +123,7 @@ internal class WasmSurface(handle: Int, private val owned: Boolean) : SDLSurface
         if (surface != 0) {
             if (owned) sdl_kmp_DestroySurface(surface)
             surface = 0
+            onRelease?.invoke()
         }
     }
 }

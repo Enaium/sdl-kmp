@@ -54,7 +54,7 @@
     boolean showTextInput(int, int, int, int, int);
     boolean supportsRelativeMouse();
     int openFileDescriptor(java.lang.String, java.lang.String);
-    boolean showFileDialog(java.lang.String[], boolean, int, java.lang.String, int);
+    boolean showFileDialog(java.lang.String[], boolean, boolean, int);
     java.lang.String getPreferredLocales();
     java.lang.String formatLocale(java.util.Locale);
 }
@@ -75,9 +75,9 @@
 
 -keep,includedescriptorclasses,allowoptimization class org.libsdl.app.SDLControllerManager {
     void joystickSetSensorsEnabled(int, boolean);
-    void detectDevices();
+    void pollInputDevices();
     void joystickSetLED(int, int, int, int);
-    void detectHapticDevices();
+    void pollHapticDevices();
     void hapticRun(int, float, int);
     void hapticRumble(int, float, float, int);
     void hapticStop(int);

@@ -70,11 +70,13 @@ object SDLEventType {
     const val GAMEPAD_BUTTON_UP = 0x652
     const val GAMEPAD_ADDED = 0x653
     const val GAMEPAD_REMOVED = 0x654
-    const val GAMEPAD_STEAM_HANDLE_UPDATED = 0x655
+    const val GAMEPAD_REMAPPED = 0x655
     const val GAMEPAD_TOUCHPAD_DOWN = 0x656
     const val GAMEPAD_TOUCHPAD_MOTION = 0x657
     const val GAMEPAD_TOUCHPAD_UP = 0x658
     const val GAMEPAD_SENSOR_UPDATE = 0x659
+    const val GAMEPAD_UPDATE_COMPLETE = 0x65a
+    const val GAMEPAD_STEAM_HANDLE_UPDATED = 0x65b
     const val AUDIO_DEVICE_FIRST = 0x1100
     const val AUDIO_DEVICE_ADDED = 0x1100
     const val AUDIO_DEVICE_REMOVED = 0x1101

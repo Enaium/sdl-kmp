@@ -245,14 +245,27 @@ actual object SDLIO {
 actual object SDLProperties {
     actual fun create(): ULong = sdl_kmp_CreateProperties().toUInt().toULong()
 
-    actual fun setProperty(props: ULong, name: String, value: Long): Boolean =
-        sdl_kmp_SetProperty(props.toInt(), name, value.toDouble()) != 0
+    actual fun setProperty(props: ULong, name: String, value: Long): Boolean {
+        val bits = value.toULong()
+        return sdl_kmp_SetProperty(
+            props.toInt(), name,
+            bits.toUInt().toInt(),
+            (bits shr 32).toUInt().toInt(),
+        ) != 0
+    }
 
     actual fun setStringProperty(props: ULong, name: String, value: String?): Boolean =
         sdl_kmp_SetStringProperty(props.toInt(), name, value) != 0
 
-    actual fun getProperty(props: ULong, name: String, defaultValue: Long): Long =
-        sdl_kmp_GetProperty(props.toInt(), name, defaultValue.toDouble()).toLong()
+    actual fun getProperty(props: ULong, name: String, defaultValue: Long): Long {
+        val bits = defaultValue.toULong()
+        sdl_kmp_GetProperty(
+            props.toInt(), name,
+            bits.toUInt().toInt(),
+            (bits shr 32).toUInt().toInt(),
+        )
+        return ((r32(1).toULong() shl 32) or r32(0).toUInt().toULong()).toLong()
+    }
 
     actual fun getStringProperty(props: ULong, name: String): String? =
         sdl_kmp_GetStringProperty(props.toInt(), name)
@@ -305,12 +318,22 @@ private class WasmCamera(handle: Int, private val deviceId: Int) : SDLCamera {
 
     override fun acquireFrame(): SDLSurface? {
         val frame = sdl_kmp_AcquireCameraFrame(camera)
-        return if (frame == 0) null else WasmSurface(frame, owned = false)
+        if (frame == 0) return null
+        return WasmSurface(
+            frame,
+            owned = false,
+            onRelease = {
+                if (camera != 0) sdl_kmp_ReleaseCameraFrame(camera, frame)
+            },
+        )
     }
 
     override fun releaseFrame(frame: SDLSurface) {
-        val ws = (frame as? WasmSurface)?.surface ?: return
-        sdl_kmp_ReleaseCameraFrame(camera, ws)
+        val ws = frame as? WasmSurface ?: return
+        val surface = ws.surface
+        if (surface == 0) return
+        ws.surface = 0
+        if (camera != 0) sdl_kmp_ReleaseCameraFrame(camera, surface)
     }
 
     override fun close() {
@@ -368,8 +391,8 @@ private class WasmSensor(handle: Int, private val deviceId: Int) : SDLSensor {
 
     override fun data(): FloatArray {
         val out = Float32Array(3)
-        sdl_kmp_GetSensorData(sensor, out)
-        return out.toFloatArray()
+        val rc = sdl_kmp_GetSensorData(sensor, out)
+        return if (rc != 0) out.toFloatArray() else FloatArray(0)
     }
 
     override fun close() {

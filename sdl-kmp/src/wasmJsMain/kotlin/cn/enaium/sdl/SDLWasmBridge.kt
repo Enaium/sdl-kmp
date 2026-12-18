@@ -72,7 +72,8 @@ internal external fun sdl_kmp_ClearError()
 internal external fun sdl_kmp_SetError(message: String): Int
 internal external fun sdl_kmp_GetVersion(): Int
 internal external fun sdl_kmp_GetRevision(): String?
-internal external fun sdl_kmp_GetTicks(): Int
+internal external fun sdl_kmp_GetTicksHi(): Int
+internal external fun sdl_kmp_GetTicksLo(): Int
 internal external fun sdl_kmp_PerfCounterHi(): Int
 internal external fun sdl_kmp_PerfCounterLo(): Int
 internal external fun sdl_kmp_PerfFreqHi(): Int
@@ -112,7 +113,8 @@ internal external fun sdl_kmp_SetWindowSize(window: Int, width: Int, height: Int
 internal external fun sdl_kmp_GetWindowPosition(window: Int)
 internal external fun sdl_kmp_SetWindowPosition(window: Int, x: Int, y: Int)
 internal external fun sdl_kmp_GetWindowSizeInPixels(window: Int)
-internal external fun sdl_kmp_GetWindowFlags(window: Int): Int
+internal external fun sdl_kmp_GetWindowFlagsLo(window: Int): Int
+internal external fun sdl_kmp_GetWindowFlagsHi(window: Int): Int
 internal external fun sdl_kmp_GetDisplayForWindow(window: Int): Int
 internal external fun sdl_kmp_GetWindowOpacity(window: Int): Double
 internal external fun sdl_kmp_SetWindowOpacity(window: Int, opacity: Double): Int
@@ -142,6 +144,8 @@ internal external fun sdl_kmp_FlashWindow(window: Int, operation: Int): Int
 internal external fun sdl_kmp_GetWindowSurface(window: Int): Int
 internal external fun sdl_kmp_SetWindowIcon(window: Int, surface: Int): Int
 internal external fun sdl_kmp_GetWindowFromID(windowID: Int): Int
+internal external fun sdl_kmp_GetKeyboardFocusWindowID(): Int
+internal external fun sdl_kmp_GetMouseFocusWindowID(): Int
 
 // =========================================================================
 // Displays
@@ -458,7 +462,7 @@ internal external fun sdl_kmp_RemovePath(path: String): Int
 internal external fun sdl_kmp_RenamePath(oldPath: String, newPath: String): Int
 internal external fun sdl_kmp_GetPowerInfo()
 internal external fun sdl_kmp_OpenURL(url: String): Int
-internal external fun sdl_kmp_ShowSimpleMessageBox(title: String, message: String): Int
+internal external fun sdl_kmp_ShowSimpleMessageBox(flags: Int, title: String, message: String): Int
 internal external fun sdl_kmp_ShowMessageBox(
     flags: Int, title: String, message: String,
     buttonFlags: Int32Array, buttonIds: Int32Array, buttonTexts: JsArray<JsString>, count: Int,
@@ -531,9 +535,9 @@ internal external fun sdl_kmp_LoadFileFree()
 // =========================================================================
 
 internal external fun sdl_kmp_CreateProperties(): Int
-internal external fun sdl_kmp_SetProperty(props: Int, name: String, value: Double): Int
+internal external fun sdl_kmp_SetProperty(props: Int, name: String, lo: Int, hi: Int): Int
 internal external fun sdl_kmp_SetStringProperty(props: Int, name: String, value: String?): Int
-internal external fun sdl_kmp_GetProperty(props: Int, name: String, defaultValue: Double): Double
+internal external fun sdl_kmp_GetProperty(props: Int, name: String, defaultLo: Int, defaultHi: Int)
 internal external fun sdl_kmp_GetStringProperty(props: Int, name: String): String?
 internal external fun sdl_kmp_HasProperty(props: Int, name: String): Int
 internal external fun sdl_kmp_DeleteProperty(props: Int, name: String): Int

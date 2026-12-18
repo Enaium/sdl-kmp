@@ -150,8 +150,11 @@ internal class NativeSDLWindow internal constructor(raw: CPointer<SDL_Window>?) 
         get() = memScoped {
             val w = alloc<IntVar>()
             val h = alloc<IntVar>()
-            SDL_GetWindowMinimumSize(check(), w.ptr, h.ptr)
-            SDLPoint(w.value, h.value)
+            if (!SDL_GetWindowMinimumSize(check(), w.ptr, h.ptr) || (w.value == 0 && h.value == 0)) {
+                null
+            } else {
+                SDLPoint(w.value, h.value)
+            }
         }
         set(value) {
             if (value == null) {
@@ -165,8 +168,11 @@ internal class NativeSDLWindow internal constructor(raw: CPointer<SDL_Window>?) 
         get() = memScoped {
             val w = alloc<IntVar>()
             val h = alloc<IntVar>()
-            SDL_GetWindowMaximumSize(check(), w.ptr, h.ptr)
-            SDLPoint(w.value, h.value)
+            if (!SDL_GetWindowMaximumSize(check(), w.ptr, h.ptr) || (w.value == 0 && h.value == 0)) {
+                null
+            } else {
+                SDLPoint(w.value, h.value)
+            }
         }
         set(value) {
             if (value == null) {
@@ -208,7 +214,7 @@ internal class NativeSDLWindow internal constructor(raw: CPointer<SDL_Window>?) 
         get() = memScoped {
             val min = alloc<FloatVar>()
             val max = alloc<FloatVar>()
-            if (SDL_GetWindowAspectRatio(check(), min.ptr, max.ptr)) {
+            if (SDL_GetWindowAspectRatio(check(), min.ptr, max.ptr) && (min.value != 0f || max.value != 0f)) {
                 SDLFloatPoint(min.value, max.value)
             } else {
                 null
@@ -310,7 +316,7 @@ internal class NativeSDLRenderer internal constructor(raw: CPointer<SDL_Renderer
         get() = memScoped {
             val r = alloc<SDL_Rect>()
             SDL_GetRenderClipRect(check(), r.ptr)
-            SDLRect(r.x, r.y, r.w, r.h)
+            if (SDL_RenderClipEnabled(check())) SDLRect(r.x, r.y, r.w, r.h) else null
         }
         set(value) {
             if (value == null) {
@@ -361,7 +367,9 @@ internal class NativeSDLRenderer internal constructor(raw: CPointer<SDL_Renderer
     override var target: SDLTexture?
         get() {
             val ptr = SDL_GetRenderTarget(check()) ?: return null
-            return NativeSDLTexture(ptr, this)
+            // SDL_GetRenderTarget returns a borrowed handle; closing the
+            // wrapper must not destroy the caller's texture.
+            return NativeSDLTexture(ptr, this, owned = false)
         }
         set(value) {
             val ptr = (value as? NativeSDLTexture)?.raw
@@ -661,6 +669,95 @@ private fun SDL_Event.toSDLEvent(): SDLEvent {
                 y = wheel.y,
                 direction = wheel.direction.value.toInt(),
             )
+        in SDLEventType.DISPLAY_FIRST..SDLEventType.DISPLAY_LAST ->
+            SDLEvent.Display(
+                timestamp = display.timestamp,
+                displayId = display.displayID.toInt(),
+                type = type,
+                data1 = display.data1,
+                data2 = display.data2,
+            )
+        SDLEventType.DROP_FILE, SDLEventType.DROP_TEXT ->
+            SDLEvent.Drop(
+                timestamp = drop.timestamp,
+                windowId = drop.windowID.toInt(),
+                type = type,
+                file = drop.data?.toKString() ?: "",
+            )
+        SDLEventType.JOYSTICK_ADDED, SDLEventType.JOYSTICK_REMOVED ->
+            SDLEvent.JoyDevice(
+                timestamp = jdevice.timestamp,
+                deviceId = jdevice.which.toInt(),
+                type = type,
+            )
+        SDLEventType.JOYSTICK_AXIS_MOTION ->
+            SDLEvent.JoyAxis(
+                timestamp = jaxis.timestamp,
+                deviceId = jaxis.which.toInt(),
+                axis = jaxis.axis.toInt(),
+                value = jaxis.value,
+            )
+        SDLEventType.JOYSTICK_BALL_MOTION ->
+            SDLEvent.JoyBall(
+                timestamp = jball.timestamp,
+                deviceId = jball.which.toInt(),
+                ball = jball.ball.toInt(),
+                dx = jball.xrel.toInt(),
+                dy = jball.yrel.toInt(),
+            )
+        SDLEventType.JOYSTICK_HAT_MOTION ->
+            SDLEvent.JoyHat(
+                timestamp = jhat.timestamp,
+                deviceId = jhat.which.toInt(),
+                hat = jhat.hat.toInt(),
+                value = jhat.value,
+            )
+        SDLEventType.JOYSTICK_BUTTON_DOWN, SDLEventType.JOYSTICK_BUTTON_UP ->
+            SDLEvent.JoyButton(
+                timestamp = jbutton.timestamp,
+                deviceId = jbutton.which.toInt(),
+                button = jbutton.button.toInt(),
+                down = jbutton.down,
+            )
+        SDLEventType.GAMEPAD_ADDED, SDLEventType.GAMEPAD_REMOVED ->
+            SDLEvent.GamepadDevice(
+                timestamp = gdevice.timestamp,
+                deviceId = gdevice.which.toInt(),
+                type = type,
+            )
+        SDLEventType.GAMEPAD_AXIS_MOTION ->
+            SDLEvent.GamepadAxis(
+                timestamp = gaxis.timestamp,
+                deviceId = gaxis.which.toInt(),
+                axis = gaxis.axis.toInt(),
+                value = gaxis.value,
+            )
+        SDLEventType.GAMEPAD_BUTTON_DOWN, SDLEventType.GAMEPAD_BUTTON_UP ->
+            SDLEvent.GamepadButton(
+                timestamp = gbutton.timestamp,
+                deviceId = gbutton.which.toInt(),
+                button = gbutton.button.toInt(),
+                down = gbutton.down,
+            )
+        SDLEventType.FINGER_DOWN, SDLEventType.FINGER_UP, SDLEventType.FINGER_MOTION ->
+            SDLEvent.TouchFinger(
+                timestamp = tfinger.timestamp,
+                touchId = tfinger.touchID,
+                fingerId = tfinger.fingerID,
+                type = type,
+                x = tfinger.x,
+                y = tfinger.y,
+                dx = tfinger.dx,
+                dy = tfinger.dy,
+                pressure = tfinger.pressure,
+            )
+        SDLEventType.CLIPBOARD_UPDATE ->
+            SDLEvent.ClipboardUpdate(
+                timestamp = clipboard.timestamp,
+                owner = clipboard.owner,
+            )
+        SDLEventType.RENDER_TARGETS_RESET ->
+            SDLEvent.RenderTargetsReset(timestamp = common.timestamp)
         SDLEventType.AUDIO_DEVICE_ADDED, SDLEventType.AUDIO_DEVICE_REMOVED, SDLEventType.AUDIO_DEVICE_FORMAT_CHANGED ->
             SDLEvent.AudioDevice(
                 timestamp = adevice.timestamp,
@@ -847,6 +944,7 @@ internal class NativeSDLDisplay(override val id: Int) : SDLDisplay {
 internal class NativeSDLTexture internal constructor(
     raw: CPointer<SDL_Texture>?,
     internal val renderer: NativeSDLRenderer,
+    private val owned: Boolean = true,
 ) : SDLTexture {
 
     internal var raw: CPointer<SDL_Texture>? = raw
@@ -927,6 +1025,7 @@ internal class NativeSDLTexture internal constructor(
         }
 
     override fun update(rect: SDLRect?, pixels: ByteArray, pitch: Int): Boolean = memScoped {
+        if (pixels.isEmpty()) return false
         val rectPtr = rect?.let {
             val r = alloc<SDL_Rect>()
             r.x = it.x
@@ -935,14 +1034,29 @@ internal class NativeSDLTexture internal constructor(
             r.h = it.height
             r.ptr
         }
-        val pixelPtr = pixels.usePinned { it.addressOf(0) }
-        SDL_UpdateTexture(check(), rectPtr, pixelPtr, pitch)
+        // Keep the array pinned for the whole SDL call: a pointer returned
+        // by usePinned is invalid once the block returns.
+        pixels.usePinned { pinned ->
+            SDL_UpdateTexture(check(), rectPtr, pinned.addressOf(0), pitch)
+        }
     }
 
     private var lockPixels: ByteArray? = null
     private var lockPtr: CPointer<ByteVar>? = null
+    private var lockPitch: Int = 0
+    private var lockRowBytes: Int = 0
+    private var lockHeight: Int = 0
+
+    private fun bytesPerPixel(): Int {
+        val props = SDL_GetTextureProperties(check())
+        if (props == 0u) return 1
+        val format = SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_FORMAT_NUMBER, 0).toInt()
+        val details = SDL_GetPixelFormatDetails(format.toUInt()) ?: return 1
+        return details.pointed.bytes_per_pixel.toInt().coerceAtLeast(1)
+    }
 
     override fun lock(rect: SDLRect?): SDLTextureLock? = memScoped {
+        val texture = check()
         val rectPtr = rect?.let {
             val r = alloc<SDL_Rect>()
             r.x = it.x
@@ -953,29 +1067,50 @@ internal class NativeSDLTexture internal constructor(
         }
         val pixelPtr = alloc<COpaquePointerVar>()
         val pitch = alloc<IntVar>()
-        val ok = SDL_LockTexture(check(), rectPtr, pixelPtr.ptr, pitch.ptr)
-        if (!ok) {
-            null
-        } else {
-            val source = pixelPtr.value?.reinterpret<ByteVar>() ?: return@memScoped null
-            val height = rect?.height ?: size.y.toInt()
-            val bytes = pitch.value * height
-            val data = ByteArray(bytes)
-            if (bytes > 0) copyBytes(data, 0, source, bytes)
-            lockPixels = data
-            lockPtr = source
-            SDLTextureLock(data, pitch.value)
+        val ok = SDL_LockTexture(texture, rectPtr, pixelPtr.ptr, pitch.ptr)
+        if (!ok) return@memScoped null
+        val source = pixelPtr.value?.reinterpret<ByteVar>() ?: return@memScoped null
+        val width = rect?.width ?: size.x.toInt()
+        val height = rect?.height ?: size.y.toInt()
+        val rowBytes = width * bytesPerPixel()
+        val fullPitch = pitch.value
+        if (width <= 0 || height <= 0 || rowBytes <= 0 || fullPitch < rowBytes) {
+            SDL_UnlockTexture(texture)
+            return@memScoped null
         }
+        // SDL's pixel pointer is already offset to the locked rect, and its
+        // pitch is the full texture row stride; pack rows for the Kotlin array.
+        val data = ByteArray(rowBytes * height)
+        for (y in 0 until height) {
+            copyBytes(data, y * rowBytes, source + y * fullPitch, rowBytes)
+        }
+        lockPixels = data
+        lockPtr = source
+        lockPitch = fullPitch
+        lockRowBytes = rowBytes
+        lockHeight = height
+        SDLTextureLock(data, rowBytes)
     }
 
     override fun unlock() {
         val tex = check()
         val data = lockPixels
         val target = lockPtr
+        val fullPitch = lockPitch
+        val rowBytes = lockRowBytes
+        val height = lockHeight
         lockPixels = null
         lockPtr = null
-        if (data != null && target != null && data.isNotEmpty()) {
-            data.usePinned { pinned -> memcpy(target, pinned.addressOf(0), data.size.convert()) }
+        lockPitch = 0
+        lockRowBytes = 0
+        lockHeight = 0
+        if (data != null && target != null && rowBytes > 0 && height > 0) {
+            data.usePinned { pinned ->
+                val src = pinned.addressOf(0)
+                for (y in 0 until height) {
+                    memcpy(target + y * fullPitch, src + y * rowBytes, rowBytes.convert())
+                }
+            }
         }
         SDL_UnlockTexture(tex)
     }
@@ -983,7 +1118,7 @@ internal class NativeSDLTexture internal constructor(
     override fun close() {
         val texture = raw ?: return
         raw = null
-        SDL_DestroyTexture(texture)
+        if (owned) SDL_DestroyTexture(texture)
     }
 }
 
@@ -994,6 +1129,7 @@ internal class NativeSDLTexture internal constructor(
 internal class NativeSDLSurface internal constructor(
     raw: CPointer<SDL_Surface>?,
     internal val owned: Boolean,
+    private val onRelease: (() -> Unit)? = null,
 ) : SDLSurface {
 
     internal var raw: CPointer<SDL_Surface>? = raw
@@ -1145,6 +1281,7 @@ internal class NativeSDLSurface internal constructor(
         if (owned) {
             SDL_DestroySurface(surface)
         }
+        onRelease?.invoke()
     }
 }
 
@@ -1226,19 +1363,26 @@ internal class NativeSDLAudioStream internal constructor(
     private fun check(): CPointer<cnames.structs.SDL_AudioStream> =
         raw ?: throw IllegalStateException("SDL audio stream is closed")
 
-    override fun putData(data: ByteArray): Boolean = memScoped {
-        val ok = data.usePinned { pinned ->
-            SDL_PutAudioStreamData(check(), pinned.addressOf(0), data.size)
+    override fun putData(data: ByteArray): Boolean {
+        val stream = check()
+        if (data.isEmpty()) return true
+        return data.usePinned { pinned ->
+            SDL_PutAudioStreamData(stream, pinned.addressOf(0), data.size)
         }
-        ok
     }
 
     override fun getData(maxLen: Int): ByteArray {
+        if (maxLen <= 0) return ByteArray(0)
+        val stream = check()
         val out = ByteArray(maxLen)
         val read = out.usePinned { pinned ->
-            SDL_GetAudioStreamData(check(), pinned.addressOf(0), maxLen)
+            SDL_GetAudioStreamData(stream, pinned.addressOf(0), maxLen)
         }
-        return if (read < maxLen) out.copyOf(read) else out
+        return when {
+            read <= 0 -> ByteArray(0)
+            read < maxLen -> out.copyOf(read)
+            else -> out
+        }
     }
 
     override val available: Int
@@ -1473,13 +1617,23 @@ internal class NativeSDLGamepad internal constructor(
 // =========================================================================
 
 // SDL invokes these callbacks from its own threads while the main thread
-// mutates the registries, so they are copy-on-write immutable snapshots
-// instead of mutable maps.
-@kotlin.concurrent.Volatile
-private var eventWatchCallbacks: Map<Long, (SDLEventRaw) -> Boolean> = emptyMap()
+// mutates the registries, so each registry is an immutable snapshot updated
+// with an atomic compare-and-set loop.
+private class EventWatchRegistry(
+    val callbacks: Map<Long, (SDLEventRaw) -> Boolean> = emptyMap(),
+    val holders: Map<Long, CPointer<LongVar>> = emptyMap(),
+)
 
-@kotlin.concurrent.Volatile
-private var eventWatchHolders: Map<Long, CPointer<LongVar>> = emptyMap()
+private val eventWatchRegistry = kotlin.concurrent.AtomicReference(EventWatchRegistry())
+
+private fun updateEventWatchRegistry(transform: (EventWatchRegistry) -> EventWatchRegistry) {
+    while (true) {
+        val current = eventWatchRegistry.value
+        val next = transform(current)
+        if (eventWatchRegistry.compareAndSet(current, next)) return
+    }
+}
+
 private val eventWatchNextId = kotlin.concurrent.AtomicLong(0)
 
 private class NativeBorrowedEventRaw internal constructor(raw: CPointer<SDL_Event>) : SDLEventRaw {
@@ -1496,7 +1650,7 @@ private class NativeBorrowedEventRaw internal constructor(raw: CPointer<SDL_Even
 
 private fun nativeEventWatch(userdata: COpaquePointer?, event: CPointer<SDL_Event>?): Boolean {
     val id = userdata?.reinterpret<LongVar>()?.pointed?.value ?: return true
-    val filter = eventWatchCallbacks[id] ?: return true
+    val filter = eventWatchRegistry.value.callbacks[id] ?: return true
     val rawEvent = event ?: return true
     return try {
         filter(NativeBorrowedEventRaw(rawEvent))
@@ -1505,17 +1659,23 @@ private fun nativeEventWatch(userdata: COpaquePointer?, event: CPointer<SDL_Even
     }
 }
 
-@kotlin.concurrent.Volatile
-private var dialogCallbacks: Map<Long, (List<String>) -> Unit> = emptyMap()
+private class DialogRegistry(
+    val callbacks: Map<Long, (List<String>) -> Unit> = emptyMap(),
+    val holders: Map<Long, CPointer<LongVar>> = emptyMap(),
+    val filters: Map<Long, CPointer<SDL_DialogFileFilter>> = emptyMap(),
+    val filterStrings: Map<Long, List<CPointer<ByteVar>>> = emptyMap(),
+)
 
-@kotlin.concurrent.Volatile
-private var dialogHolders: Map<Long, CPointer<LongVar>> = emptyMap()
+private val dialogRegistry = kotlin.concurrent.AtomicReference(DialogRegistry())
 
-@kotlin.concurrent.Volatile
-private var dialogFilters: Map<Long, CPointer<SDL_DialogFileFilter>> = emptyMap()
+private fun updateDialogRegistry(transform: (DialogRegistry) -> DialogRegistry) {
+    while (true) {
+        val current = dialogRegistry.value
+        val next = transform(current)
+        if (dialogRegistry.compareAndSet(current, next)) return
+    }
+}
 
-@kotlin.concurrent.Volatile
-private var dialogFilterStrings: Map<Long, List<CPointer<ByteVar>>> = emptyMap()
 private val dialogNextId = kotlin.concurrent.AtomicLong(0)
 
 private fun String.toNativeHeapString(): CPointer<ByteVar> {
@@ -1528,18 +1688,28 @@ private fun String.toNativeHeapString(): CPointer<ByteVar> {
 
 private fun nativeDialogCallback(userdata: COpaquePointer?, filelist: CPointer<CPointerVar<ByteVar>>?, filter: Int) {
     val id = userdata?.reinterpret<LongVar>()?.pointed?.value ?: return
-    val callback = dialogCallbacks[id]
-    dialogCallbacks = dialogCallbacks - id
-    val holder = dialogHolders[id]
-    dialogHolders = dialogHolders - id
-    val filters = dialogFilters[id]
-    dialogFilters = dialogFilters - id
-    val strings = dialogFilterStrings[id]
-    dialogFilterStrings = dialogFilterStrings - id
-    if (holder != null) nativeHeap.free(holder)
-    if (filters != null) nativeHeap.free(filters)
+    var callback: ((List<String>) -> Unit)? = null
+    var holder: CPointer<LongVar>? = null
+    var filters: CPointer<SDL_DialogFileFilter>? = null
+    var strings: List<CPointer<ByteVar>>? = null
+    updateDialogRegistry { state ->
+        callback = state.callbacks[id]
+        holder = state.holders[id]
+        filters = state.filters[id]
+        strings = state.filterStrings[id]
+        DialogRegistry(
+            callbacks = state.callbacks - id,
+            holders = state.holders - id,
+            filters = state.filters - id,
+            filterStrings = state.filterStrings - id,
+        )
+    }
+    val h = holder
+    if (h != null) nativeHeap.free(h)
+    val f = filters
+    if (f != null) nativeHeap.free(f)
     strings?.forEach { nativeHeap.free(it) }
-    if (callback == null) return
+    val cb = callback ?: return
     val files = if (filelist == null) {
         emptyList()
     } else {
@@ -1553,7 +1723,7 @@ private fun nativeDialogCallback(userdata: COpaquePointer?, filelist: CPointer<C
         result
     }
     try {
-        callback(files)
+        cb(files)
     } catch (t: Throwable) {
         // Never let an exception escape into SDL's C frame.
     }
@@ -1675,6 +1845,9 @@ actual object SDL {
         // if flags are needed.
         val ptr = SDL_CreateRenderer(windowPtr, name)
             ?: throw IllegalStateException("SDL_CreateRenderer failed: ${SDL.error()}")
+        if (flags and SDLRendererFlags.PRESENTVSYNC != 0) {
+            SDL_SetRenderVSync(ptr, 1)
+        }
         return NativeSDLRenderer(ptr)
     }
 
@@ -1998,21 +2171,36 @@ actual object SDL {
 
     actual fun addEventWatch(filter: (SDLEventRaw) -> Boolean): Boolean {
         val id = eventWatchNextId.getAndIncrement()
-        eventWatchCallbacks = eventWatchCallbacks + (id to filter)
         val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-        eventWatchHolders = eventWatchHolders + (id to holder.ptr)
-        SDL_AddEventWatch(staticCFunction(::nativeEventWatch), holder.ptr)
+        updateEventWatchRegistry { state ->
+            EventWatchRegistry(state.callbacks + (id to filter), state.holders + (id to holder.ptr))
+        }
+        val ok = SDL_AddEventWatch(staticCFunction(::nativeEventWatch), holder.ptr)
+        if (!ok) {
+            updateEventWatchRegistry { state ->
+                EventWatchRegistry(state.callbacks - id, state.holders - id)
+            }
+            nativeHeap.free(holder)
+            return false
+        }
         return true
     }
 
     actual fun removeEventWatch(filter: (SDLEventRaw) -> Boolean) {
-        val id = eventWatchCallbacks.entries.firstOrNull { it.value === filter }?.key
-        if (id == null) return
-        eventWatchCallbacks = eventWatchCallbacks - id
-        val holder = eventWatchHolders[id] ?: return
-        eventWatchHolders = eventWatchHolders - id
-        SDL_RemoveEventWatch(staticCFunction(::nativeEventWatch), holder)
-        nativeHeap.free(holder)
+        var holder: CPointer<LongVar>? = null
+        updateEventWatchRegistry { state ->
+            val id = state.callbacks.entries.firstOrNull { it.value === filter }?.key
+            if (id == null) {
+                holder = null
+                state
+            } else {
+                holder = state.holders[id]
+                EventWatchRegistry(state.callbacks - id, state.holders - id)
+            }
+        }
+        val h = holder ?: return
+        SDL_RemoveEventWatch(staticCFunction(::nativeEventWatch), h)
+        nativeHeap.free(h)
     }
 
     actual fun setEventEnabled(type: Int, enabled: Boolean) {
@@ -2064,25 +2252,30 @@ actual object SDL {
         callback: (List<String>) -> Unit,
     ) {
         val id = dialogNextId.getAndIncrement()
-        dialogCallbacks = dialogCallbacks + (id to callback)
         val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-        dialogHolders = dialogHolders + (id to holder.ptr)
-        val filterArr = if (filters.isEmpty()) {
-            null
-        } else {
-            nativeHeap.allocArray<SDL_DialogFileFilter>(filters.size).also { arr ->
-                val strings = mutableListOf<CPointer<ByteVar>>()
-                for (i in filters.indices) {
-                    val name = filters[i].name.toNativeHeapString()
-                    val pattern = filters[i].pattern.toNativeHeapString()
-                    strings.add(name)
-                    strings.add(pattern)
-                    arr[i].name = name
-                    arr[i].pattern = pattern
-                }
-                dialogFilters = dialogFilters + (id to arr)
-                dialogFilterStrings = dialogFilterStrings + (id to strings)
+        var filterArr: CPointer<SDL_DialogFileFilter>? = null
+        var filterStrings: List<CPointer<ByteVar>>? = null
+        if (filters.isNotEmpty()) {
+            val arr = nativeHeap.allocArray<SDL_DialogFileFilter>(filters.size)
+            val strings = mutableListOf<CPointer<ByteVar>>()
+            for (i in filters.indices) {
+                val name = filters[i].name.toNativeHeapString()
+                val pattern = filters[i].pattern.toNativeHeapString()
+                strings.add(name)
+                strings.add(pattern)
+                arr[i].name = name
+                arr[i].pattern = pattern
             }
+            filterArr = arr
+            filterStrings = strings
+        }
+        updateDialogRegistry { state ->
+            DialogRegistry(
+                callbacks = state.callbacks + (id to callback),
+                holders = state.holders + (id to holder.ptr),
+                filters = if (filterArr != null) state.filters + (id to filterArr!!) else state.filters,
+                filterStrings = if (filterStrings != null) state.filterStrings + (id to filterStrings!!) else state.filterStrings,
+            )
         }
         val window = windowId?.let { SDL_GetWindowFromID(it.toUInt()) }
         // SDL requires the filters to stay valid until the callback runs, so
@@ -2268,20 +2461,13 @@ actual object SDL {
         val data = nativeHeap.alloc<SDL_MessageBoxData>()
         val buttonData = nativeHeap.allocArray<SDL_MessageBoxButtonData>(buttons.size)
         val buttonTexts = ArrayList<CPointer<ByteVar>>(buttons.size)
-        val titlePtr = nativeHeap.allocArray<ByteVar>(title.length + 1)
-        val messagePtr = nativeHeap.allocArray<ByteVar>(message.length + 1)
+        val titlePtr = title.toNativeHeapString()
+        val messagePtr = message.toNativeHeapString()
         val buttonId = nativeHeap.alloc<IntVar>()
         try {
-            for (i in title.indices) titlePtr[i] = title[i].code.toByte()
-            titlePtr[title.length] = 0
-            for (i in message.indices) messagePtr[i] = message[i].code.toByte()
-            messagePtr[message.length] = 0
-
             for (i in buttons.indices) {
                 val button = buttons[i]
-                val textPtr = nativeHeap.allocArray<ByteVar>(button.text.length + 1)
-                for (j in button.text.indices) textPtr[j] = button.text[j].code.toByte()
-                textPtr[button.text.length] = 0
+                val textPtr = button.text.toNativeHeapString()
                 buttonTexts.add(textPtr)
                 buttonData[i].flags = button.flags.toUInt()
                 buttonData[i].buttonID = button.id

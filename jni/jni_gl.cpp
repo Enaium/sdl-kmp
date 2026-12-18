@@ -61,12 +61,9 @@ static T vulkanJlongToHandle(jlong value) {
 // ===========================================================================
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(glLoadLibrary)(JNIEnv *env, jclass, jstring path) {
-    const char *p = nullptr;
-    if (path != nullptr) {
-        p = env->GetStringUTFChars(path, nullptr);
-    }
+    std::string pStorage = sdl_kmp_jni_copy_utf8(env, path);
+    const char *p = path != nullptr ? pStorage.c_str() : nullptr;
     bool ok = SDL_GL_LoadLibrary(p);
-    if (path != nullptr) env->ReleaseStringUTFChars(path, p);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -75,16 +72,16 @@ SDLJNI_FUNC(void) SDLJNI_NAME(glUnloadLibrary)(JNIEnv *, jclass) {
 }
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(glGetProcAddress)(JNIEnv *env, jclass, jstring proc) {
-    const char *p = proc ? env->GetStringUTFChars(proc, nullptr) : nullptr;
+    std::string pStorage = proc ? sdl_kmp_jni_copy_utf8(env, proc) : std::string();
+    const char *p = proc ? pStorage.c_str() : nullptr;
     void *fn = reinterpret_cast<void *>(SDL_GL_GetProcAddress(p));
-    if (proc) env->ReleaseStringUTFChars(proc, p);
     return reinterpret_cast<jlong>(fn);
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(glExtensionSupported)(JNIEnv *env, jclass, jstring extension) {
-    const char *e = extension ? env->GetStringUTFChars(extension, nullptr) : nullptr;
+    std::string eStorage = extension ? sdl_kmp_jni_copy_utf8(env, extension) : std::string();
+    const char *e = extension ? eStorage.c_str() : nullptr;
     bool ok = SDL_GL_ExtensionSupported(e);
-    if (extension) env->ReleaseStringUTFChars(extension, e);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -148,12 +145,9 @@ SDLJNI_FUNC(void) SDLJNI_NAME(glDestroyContext)(JNIEnv *, jclass, jlong context)
 // ===========================================================================
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(vulkanLoadLibrary)(JNIEnv *env, jclass, jstring path) {
-    const char *p = nullptr;
-    if (path != nullptr) {
-        p = env->GetStringUTFChars(path, nullptr);
-    }
+    std::string pStorage = sdl_kmp_jni_copy_utf8(env, path);
+    const char *p = path != nullptr ? pStorage.c_str() : nullptr;
     bool ok = SDL_Vulkan_LoadLibrary(p);
-    if (path != nullptr) env->ReleaseStringUTFChars(path, p);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -172,7 +166,7 @@ SDLJNI_FUNC(jobjectArray) SDLJNI_NAME(vulkanGetInstanceExtensions)(JNIEnv *env, 
     jobjectArray result =
         env->NewObjectArray(static_cast<jsize>(count), sdl_kmp_jni_get_string_class(), nullptr);
     for (Uint32 i = 0; i < count; i++) {
-        jstring s = env->NewStringUTF(names[i]);
+        jstring s = sdl_kmp_jni_to_string(env, names[i]);
         env->SetObjectArrayElement(result, static_cast<jsize>(i), s);
         env->DeleteLocalRef(s);
     }

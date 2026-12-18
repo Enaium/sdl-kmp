@@ -110,12 +110,12 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(audioDevicePlayback)(JNIEnv *, jclass, jint de
 
 // outSpec is an int[3] out-param: [format, channels, freq].
 SDLJNI_FUNC(jbyteArray) SDLJNI_NAME(loadWav)(JNIEnv *env, jclass, jstring path, jintArray outSpec) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
     SDL_AudioSpec spec{};
     Uint8 *data = nullptr;
     Uint32 length = 0;
     bool ok = SDL_LoadWAV(p, &spec, &data, &length);
-    if (path) env->ReleaseStringUTFChars(path, p);
     if (!ok || data == nullptr) return nullptr;
     jint specValues[3] = {static_cast<jint>(spec.format), spec.channels, spec.freq};
     env->SetIntArrayRegion(outSpec, 0, 3, specValues);

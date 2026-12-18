@@ -650,9 +650,6 @@ interface SDLGPUDevice : AutoCloseable {
      */
     fun acquireSwapchainTexture(commandBuffer: SDLGPUCommandBuffer, window: SDLWindow): SDLGPUWindowTexture?
 
-    /** Acquires a texture for drawing to [window]; returns null on failure. */
-    fun acquireSwapchainTexture(window: SDLWindow): SDLGPUWindowTexture?
-
     /** Creates a texture, or null on failure. */
     fun createTexture(createInfo: SDLGPUTextureCreateInfo): SDLGPUTexture?
 

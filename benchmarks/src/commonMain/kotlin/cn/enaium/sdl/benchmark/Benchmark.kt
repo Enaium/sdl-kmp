@@ -362,13 +362,13 @@ private fun runRendererBenchmark(
             val name = renderer.name ?: "unknown"
             println("BENCH_INFO variant=renderer driver=$name batched=$batched")
 
-            // Batched path: one SDL_RenderGeometryRaw call per frame with six
-            // vertices (two triangles) per square. The index buffer never
-            // changes, so it is built once.
-            val verticesPerQuad = 6
-            val indexCount = if (batched) squares * verticesPerQuad else 0
-            val xy = if (batched) FloatArray(indexCount * 2) else FloatArray(0)
-            val colors = if (batched) FloatArray(indexCount * 4) else FloatArray(0)
+            // Batched path: one SDL_RenderGeometryRaw call per frame with four
+            // vertices per square and six indices (two triangles). The index
+            // buffer never changes, so it is built once.
+            val verticesPerQuad = 4
+            val vertexCount = if (batched) squares * verticesPerQuad else 0
+            val xy = if (batched) FloatArray(vertexCount * 2) else FloatArray(0)
+            val colors = if (batched) FloatArray(vertexCount * 4) else FloatArray(0)
             val indices = if (batched) IntArray(squares * 6) else IntArray(0)
             if (batched) {
                 for (i in 0 until squares) {
@@ -393,16 +393,14 @@ private fun runRendererBenchmark(
                     val cr = sim.r[i] / 255f
                     val cg = sim.g[i] / 255f
                     val cb = sim.b[i] / 255f
-                    // 6 vertices per quad; colors are per-vertex floats.
-                    for (k in 0 until 6) {
+                    // 4 vertices per quad; colors are per-vertex floats.
+                    for (k in 0 until 4) {
                         val px: Float
                         val py: Float
                         when (k) {
                             0 -> { px = x0; py = y0 }
                             1 -> { px = x1; py = y0 }
                             2 -> { px = x1; py = y1 }
-                            3 -> { px = x0; py = y0 }
-                            4 -> { px = x1; py = y1 }
                             else -> { px = x0; py = y1 }
                         }
                         xy[v * 2] = px

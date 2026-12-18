@@ -143,6 +143,9 @@ abstract class PrepareJniLibsTask : DefaultTask() {
     @get:Input
     abstract val abis: MapProperty<String, String>
 
+    @get:InputFiles
+    abstract val nativeLibs: ConfigurableFileCollection
+
     @TaskAction
     fun run() {
         outputDir.get().asFile.deleteRecursively()
@@ -220,8 +223,13 @@ val prepareJniLibs = tasks.register<PrepareJniLibsTask>("prepareJniLibs") {
     abis.set(androidAbis)
 }
 prepareJniLibs.configure {
-    androidAbis.keys.forEach { target ->
-        dependsOn("buildJniLib_${androidAbis.getValue(target)}")
+    if (ndkPath != null) {
+        androidAbis.values.forEach { abi ->
+            nativeLibs.from(layout.buildDirectory.file("cmake-jni/$abi/libsdl_jni.so"))
+        }
+        androidAbis.keys.forEach { target ->
+            dependsOn("buildJniLib_${androidAbis.getValue(target)}")
+        }
     }
 }
 
@@ -254,8 +262,8 @@ mavenPublishing {
         inceptionYear.set("2026")
         licenses {
             license {
-                name.set("Zlib")
-                url.set("https://opensource.org/license/zlib")
+                name.set("MIT")
+                url.set("https://opensource.org/license/mit")
                 distribution.set("repo")
             }
         }

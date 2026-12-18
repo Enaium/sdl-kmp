@@ -26,6 +26,7 @@
 #include <SDL3/SDL.h>
 
 #include <mutex>
+#include <unordered_map>
 
 #include "jni_bridge.h"
 
@@ -39,11 +40,11 @@ extern std::unordered_map<SDL_IOStream *, void *> g_ioMemBuffers;
 // ===========================================================================
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(ioFromFile)(JNIEnv *env, jclass, jstring path, jstring mode) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
-    const char *m = mode ? env->GetStringUTFChars(mode, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
+    std::string mStorage = mode ? sdl_kmp_jni_copy_utf8(env, mode) : std::string();
+    const char *m = mode ? mStorage.c_str() : nullptr;
     SDL_IOStream *stream = SDL_IOFromFile(p, m);
-    if (path) env->ReleaseStringUTFChars(path, p);
-    if (mode) env->ReleaseStringUTFChars(mode, m);
     return reinterpret_cast<jlong>(stream);
 }
 
@@ -143,10 +144,10 @@ SDLJNI_FUNC(void) SDLJNI_NAME(ioClose)(JNIEnv *, jclass, jlong stream) {
 }
 
 SDLJNI_FUNC(jbyteArray) SDLJNI_NAME(loadFile)(JNIEnv *env, jclass, jstring path) {
-    const char *p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
+    std::string pStorage = path ? sdl_kmp_jni_copy_utf8(env, path) : std::string();
+    const char *p = path ? pStorage.c_str() : nullptr;
     size_t size = 0;
     void *data = SDL_LoadFile(p, &size);
-    if (path) env->ReleaseStringUTFChars(path, p);
     if (data == nullptr) return nullptr;
     jbyteArray result = sdl_kmp_jni_new_byte_array(env, data, static_cast<jsize>(size));
     SDL_free(data);
@@ -175,54 +176,51 @@ SDLJNI_FUNC(jint) SDLJNI_NAME(propertiesCreate)(JNIEnv *, jclass) {
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setPointerProperty)(JNIEnv *env, jclass, jint props,
                                                       jstring name, jlong value) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     bool ok = SDL_SetPointerProperty(static_cast<SDL_PropertiesID>(props), n,
                                      reinterpret_cast<void *>(value));
-    if (name) env->ReleaseStringUTFChars(name, n);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(setStringProperty)(JNIEnv *env, jclass, jint props,
                                                      jstring name, jstring value) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
-    const char *v = nullptr;
-    if (value != nullptr) {
-        v = env->GetStringUTFChars(value, nullptr);
-    }
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
+    std::string vStorage = sdl_kmp_jni_copy_utf8(env, value);
+    const char *v = value != nullptr ? vStorage.c_str() : nullptr;
     bool ok = SDL_SetStringProperty(static_cast<SDL_PropertiesID>(props), n, v);
-    if (name) env->ReleaseStringUTFChars(name, n);
-    if (value) env->ReleaseStringUTFChars(value, v);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jlong) SDLJNI_NAME(getPointerProperty)(JNIEnv *env, jclass, jint props, jstring name,
                                                    jlong defaultValue) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     void *value = SDL_GetPointerProperty(static_cast<SDL_PropertiesID>(props), n,
                                          reinterpret_cast<void *>(defaultValue));
-    if (name) env->ReleaseStringUTFChars(name, n);
     return reinterpret_cast<jlong>(value);
 }
 
 SDLJNI_FUNC(jstring) SDLJNI_NAME(getStringProperty)(JNIEnv *env, jclass, jint props, jstring name) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     const char *value = SDL_GetStringProperty(static_cast<SDL_PropertiesID>(props), n, nullptr);
     jstring result = sdl_kmp_jni_to_string(env, value);
-    if (name) env->ReleaseStringUTFChars(name, n);
     return result;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(hasProperty)(JNIEnv *env, jclass, jint props, jstring name) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     bool ok = SDL_HasProperty(static_cast<SDL_PropertiesID>(props), n);
-    if (name) env->ReleaseStringUTFChars(name, n);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(clearProperty)(JNIEnv *env, jclass, jint props, jstring name) {
-    const char *n = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    std::string nStorage = name ? sdl_kmp_jni_copy_utf8(env, name) : std::string();
+    const char *n = name ? nStorage.c_str() : nullptr;
     bool ok = SDL_ClearProperty(static_cast<SDL_PropertiesID>(props), n);
-    if (name) env->ReleaseStringUTFChars(name, n);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -386,6 +384,14 @@ SDLJNI_FUNC(void) SDLJNI_NAME(closeSensor)(JNIEnv *, jclass, jlong sensor) {
 // Haptic
 // ===========================================================================
 
+namespace {
+// Destroys the effect when it is replaced; destroying it immediately after
+// SDL_RunHapticEffect would cancel the vibration. Destroying in
+// SDL_CloseHaptic cleans up anything remaining.
+std::mutex g_hapticRumbleMutex;
+std::unordered_map<SDL_Haptic *, int> g_hapticRumbleEffects;
+}  // namespace
+
 SDLJNI_FUNC(jintArray) SDLJNI_NAME(getHaptics)(JNIEnv *env, jclass) {
     int count = 0;
     SDL_HapticID *devices = SDL_GetHaptics(&count);
@@ -427,8 +433,17 @@ SDLJNI_FUNC(jboolean) SDLJNI_NAME(hapticRumble)(JNIEnv *, jclass, jlong haptic, 
     int id = SDL_CreateHapticEffect(h, &effect);
     if (id < 0) return JNI_FALSE;
     bool ok = SDL_RunHapticEffect(h, id, 1);
-    SDL_DestroyHapticEffect(h, id);
-    return ok ? JNI_TRUE : JNI_FALSE;
+    if (!ok) {
+        SDL_DestroyHapticEffect(h, id);
+        return JNI_FALSE;
+    }
+    std::lock_guard<std::mutex> lock(g_hapticRumbleMutex);
+    auto it = g_hapticRumbleEffects.find(h);
+    if (it != g_hapticRumbleEffects.end() && it->second >= 0) {
+        SDL_DestroyHapticEffect(h, it->second);
+    }
+    g_hapticRumbleEffects[h] = id;
+    return JNI_TRUE;
 }
 
 SDLJNI_FUNC(jboolean) SDLJNI_NAME(stopHapticEffect)(JNIEnv *, jclass, jlong haptic, jint effectId) {
@@ -446,5 +461,10 @@ SDLJNI_FUNC(void) SDLJNI_NAME(destroyHapticEffect)(JNIEnv *, jclass, jlong hapti
 }
 
 SDLJNI_FUNC(void) SDLJNI_NAME(closeHaptic)(JNIEnv *, jclass, jlong haptic) {
-    SDL_CloseHaptic(reinterpret_cast<SDL_Haptic *>(haptic));
+    SDL_Haptic *h = reinterpret_cast<SDL_Haptic *>(haptic);
+    {
+        std::lock_guard<std::mutex> lock(g_hapticRumbleMutex);
+        g_hapticRumbleEffects.erase(h);
+    }
+    SDL_CloseHaptic(h);
 }

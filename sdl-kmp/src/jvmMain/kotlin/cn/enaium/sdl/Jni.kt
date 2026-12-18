@@ -146,7 +146,7 @@ internal object Jni {
     external fun getCurrentRenderOutputSize(renderer: Long): IntArray
     external fun getRenderViewport(renderer: Long): IntArray
     external fun setRenderViewport(renderer: Long, rect: IntArray?): Boolean
-    external fun getRenderClipRect(renderer: Long): IntArray
+    external fun getRenderClipRect(renderer: Long): IntArray?
     external fun setRenderClipRect(renderer: Long, rect: IntArray?): Boolean
     external fun getRenderScale(renderer: Long): FloatArray
     external fun setRenderScale(renderer: Long, x: Float, y: Float): Boolean
@@ -291,6 +291,42 @@ internal object Jni {
     external fun eventWheelX(event: Long): Float
     external fun eventWheelY(event: Long): Float
     external fun eventWheelDirection(event: Long): Int
+    external fun eventDisplayID(event: Long): Int
+    external fun eventDisplayData1(event: Long): Int
+    external fun eventDisplayData2(event: Long): Int
+    external fun eventDropWindowID(event: Long): Int
+    external fun eventDropData(event: Long): String?
+    external fun eventDeviceID(event: Long): Int
+    external fun eventDeviceButton(event: Long): Int
+    external fun eventDeviceButtonDown(event: Long): Boolean
+    external fun eventAxis(event: Long): Int
+    external fun eventAxisValue(event: Long): Int
+    external fun eventBall(event: Long): Int
+    external fun eventBallDX(event: Long): Int
+    external fun eventBallDY(event: Long): Int
+    external fun eventHat(event: Long): Int
+    external fun eventHatValue(event: Long): Int
+    external fun eventGamepadButton(event: Long): Int
+    external fun eventGamepadButtonDown(event: Long): Boolean
+    external fun eventTouchpad(event: Long): Int
+    external fun eventGamepadFinger(event: Long): Int
+    external fun eventGamepadFingerX(event: Long): Float
+    external fun eventGamepadFingerY(event: Long): Float
+    external fun eventGamepadFingerPressure(event: Long): Float
+    external fun eventGamepadSensorType(event: Long): Int
+    external fun eventGamepadSensorData(event: Long, index: Int): Float
+    external fun eventSensorData(event: Long, index: Int): Float
+    external fun eventTouchID(event: Long): Long
+    external fun eventFingerID(event: Long): Long
+    external fun eventFingerX(event: Long): Float
+    external fun eventFingerY(event: Long): Float
+    external fun eventFingerDX(event: Long): Float
+    external fun eventFingerDY(event: Long): Float
+    external fun eventFingerPressure(event: Long): Float
+    external fun eventAudioCapture(event: Long): Boolean
+    external fun eventClipboardOwner(event: Long): Boolean
+    external fun eventBatteryState(event: Long): Int
+    external fun eventBatteryPercent(event: Long): Int
     external fun addEventWatch(id: Long): Boolean
     external fun removeEventWatch(id: Long)
     external fun setEventEnabled(type: Int, enabled: Boolean)
@@ -597,6 +633,9 @@ internal object Jni {
     external fun gpuPushFragmentUniformData(commandBuffer: Long, slot: Int, data: ByteArray)
     external fun gpuDrawPrimitives(renderPass: Long, vertexCount: Int, instanceCount: Int, firstVertex: Int, firstInstance: Int)
     external fun gpuDrawIndexedPrimitives(renderPass: Long, indexCount: Int, instanceCount: Int, firstIndex: Int, vertexOffset: Int, firstInstance: Int)
+    external fun gpuTextureFormatTexelBlockSize(format: Int): Int
+    external fun gpuTextureFormatBlockWidth(format: Int): Int
+    external fun gpuTextureFormatBlockHeight(format: Int): Int
     external fun gpuCreateTexture(
         device: Long,
         type: Int,

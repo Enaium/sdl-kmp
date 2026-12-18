@@ -121,26 +121,39 @@ private fun logPriorityOf(value: Int): SDL_LogPriority = when (value) {
 // Threads
 // =========================================================================
 
-@kotlin.concurrent.Volatile
-private var threadCallbacks: Map<Long, (Int) -> Unit> = emptyMap()
+private class ThreadRegistry(
+    val callbacks: Map<Long, (Int) -> Unit> = emptyMap(),
+    val holders: Map<Long, CPointer<LongVar>> = emptyMap(),
+)
 
-@kotlin.concurrent.Volatile
-private var threadHolders: Map<Long, CPointer<LongVar>> = emptyMap()
+private val threadRegistry = AtomicReference(ThreadRegistry())
 private val threadNextId = AtomicLong(0)
+
+// Atomically replaces the registry snapshot so concurrent createThread/finish
+// calls cannot lose each other's entries.
+private fun updateThreadRegistry(transform: (ThreadRegistry) -> ThreadRegistry) {
+    while (true) {
+        val current = threadRegistry.value
+        val next = transform(current)
+        if (threadRegistry.compareAndSet(current, next)) return
+    }
+}
 
 private fun nativeThreadFn(userdata: COpaquePointer?): Int {
     val id = userdata?.reinterpret<LongVar>()?.pointed?.value ?: return 1
-    val fn = threadCallbacks[id]
+    val fn = threadRegistry.value.callbacks[id]
     val result = try {
         fn?.invoke(id.toInt())
         0
     } catch (t: Throwable) {
         1
     }
-    threadCallbacks = threadCallbacks - id
-    val holder = threadHolders[id]
-    threadHolders = threadHolders - id
-    if (holder != null) nativeHeap.free(holder)
+    var holder: CPointer<LongVar>? = null
+    updateThreadRegistry { state ->
+        holder = state.holders[id]
+        ThreadRegistry(state.callbacks - id, state.holders - id)
+    }
+    holder?.let { nativeHeap.free(it) }
     return result
 }
 
@@ -319,13 +332,15 @@ actual object SDLThreads {
 
     actual fun createThread(name: String?, fn: (Int) -> Unit): SDLThread? {
         val id = threadNextId.getAndIncrement()
-        threadCallbacks = threadCallbacks + (id to fn)
         val holder = nativeHeap.alloc<LongVar>().also { it.value = id }
-        threadHolders = threadHolders + (id to holder.ptr)
+        updateThreadRegistry { state ->
+            ThreadRegistry(state.callbacks + (id to fn), state.holders + (id to holder.ptr))
+        }
         val ptr = sdl3.SDL_CreateThreadRuntime(staticCFunction(::nativeThreadFn), name, holder.ptr, null, null)
         if (ptr == null) {
-            threadCallbacks = threadCallbacks - id
-            threadHolders = threadHolders - id
+            updateThreadRegistry { state ->
+                ThreadRegistry(state.callbacks - id, state.holders - id)
+            }
             nativeHeap.free(holder)
         }
         return ptr?.let { NativeSDLThread(it) }
@@ -381,10 +396,11 @@ internal class NativeSDLIOStream internal constructor(raw: CPointer<SDL_IOStream
     }
 
     override fun write(data: ByteArray): Int = memScoped {
-        val ok = data.usePinned { pinned ->
-            SDL_kmp_WriteIO(check(), pinned.addressOf(0), data.size)
+        val stream = check()
+        if (data.isEmpty()) return 0
+        data.usePinned { pinned ->
+            SDL_kmp_WriteIO(stream, pinned.addressOf(0), data.size).toInt()
         }
-        ok.toInt()
     }
 
     override fun seek(offset: Int, whence: Int): Int =
@@ -591,14 +607,21 @@ internal class NativeSDLCamera internal constructor(raw: CPointer<SDL_Camera>?, 
         SDLCameras.getSupportedFormats(id).any { it.format == spec.format && it.width == spec.width && it.height == spec.height }
 
     override fun acquireFrame(): SDLSurface? {
-        val surface = SDL_AcquireCameraFrame(check(), null) ?: return null
-        return NativeSDLSurface(surface, owned = false)
+        val camera = check()
+        val surface = SDL_AcquireCameraFrame(camera, null) ?: return null
+        return NativeSDLSurface(
+            surface,
+            owned = false,
+            onRelease = { SDL_ReleaseCameraFrame(camera, surface) },
+        )
     }
 
     override fun releaseFrame(frame: SDLSurface) {
         val native = frame as? NativeSDLSurface
             ?: throw IllegalArgumentException("frame is not a native SDL surface")
-        native.raw?.let { SDL_ReleaseCameraFrame(check(), it) }
+        val surface = native.raw ?: return
+        native.raw = null
+        SDL_ReleaseCameraFrame(check(), surface)
     }
 
     override fun close() {
@@ -749,16 +772,26 @@ internal class NativeSDLHaptic internal constructor(raw: CPointer<SDL_Haptic>?, 
     override val numAxes: Int
         get() = SDL_GetNumHapticAxes(check())
 
+    private var rumbleEffect = -1
+
     override fun rumble(lowFrequency: Int, highFrequency: Int, durationMs: Int): Boolean = memScoped {
+        val haptic = check()
+        if (rumbleEffect >= 0) {
+            SDL_DestroyHapticEffect(haptic, rumbleEffect)
+            rumbleEffect = -1
+        }
         val effect = alloc<SDL_HapticEffect>()
         effect.type = SDL_HAPTIC_LEFTRIGHT.toUShort()
         effect.leftright.length = durationMs.toUInt()
         effect.leftright.large_magnitude = lowFrequency.toUShort()
         effect.leftright.small_magnitude = highFrequency.toUShort()
-        val id = SDL_CreateHapticEffect(check(), effect.ptr)
-        if (id == 0) return false
-        val ok = SDL_RunHapticEffect(check(), id, 1u)
-        SDL_DestroyHapticEffect(check(), id)
+        val id = SDL_CreateHapticEffect(haptic, effect.ptr)
+        // SDL_CreateHapticEffect returns -1 on failure; effect IDs start at 0.
+        if (id < 0) return false
+        val ok = SDL_RunHapticEffect(haptic, id, 1u)
+        // Destroying the effect stops it, so keep it alive until the next
+        // rumble request or close().
+        if (ok) rumbleEffect = id else SDL_DestroyHapticEffect(haptic, id)
         ok
     }
 
@@ -776,6 +809,10 @@ internal class NativeSDLHaptic internal constructor(raw: CPointer<SDL_Haptic>?, 
     override fun close() {
         val haptic = raw ?: return
         raw = null
+        if (rumbleEffect >= 0) {
+            SDL_DestroyHapticEffect(haptic, rumbleEffect)
+            rumbleEffect = -1
+        }
         SDL_CloseHaptic(haptic)
     }
 }

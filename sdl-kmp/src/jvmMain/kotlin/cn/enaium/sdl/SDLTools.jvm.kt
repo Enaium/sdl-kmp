@@ -96,16 +96,16 @@ internal class JvmSDLThread internal constructor(
 
 internal class JvmSDLMutex internal constructor(override val ptr: Long) : SDLMutex {
 
-    private val mutex = java.util.concurrent.locks.ReentrantLock()
+    internal val lock = java.util.concurrent.locks.ReentrantLock()
 
     override fun lock() {
-        mutex.lock()
+        lock.lock()
     }
 
-    override fun tryLock(): Boolean = mutex.tryLock()
+    override fun tryLock(): Boolean = lock.tryLock()
 
     override fun unlock() {
-        mutex.unlock()
+        lock.unlock()
     }
 
     override fun close() {
@@ -155,37 +155,56 @@ internal class JvmSDLSemaphore internal constructor(override val ptr: Long, init
 
 internal class JvmSDLCondition internal constructor(override val ptr: Long) : SDLCondition {
 
-    private val lock = java.util.concurrent.locks.ReentrantLock()
-    private val condition = lock.newCondition()
+    // A java.util.concurrent.Condition is bound to the ReentrantLock of the
+    // mutex passed to wait(); remember one per mutex so signal()/broadcast()
+    // can acquire the matching lock before notifying (Condition requires the
+    // lock to be held). The caller holds the mutex when waiting, matching
+    // SDL_WaitCondition's contract.
+    private val conditions = java.util.concurrent.ConcurrentHashMap<JvmSDLMutex, java.util.concurrent.locks.Condition>()
+
+    private fun conditionFor(mutex: SDLMutex): java.util.concurrent.locks.Condition {
+        val m = mutex as? JvmSDLMutex
+            ?: throw IllegalArgumentException("mutex is not a JVM SDL mutex")
+        return conditions.computeIfAbsent(m) { it.lock.newCondition() }
+    }
 
     override fun wait(mutex: SDLMutex) {
-        lock.lock()
-        try {
-            condition.await()
-        } finally {
-            lock.unlock()
-        }
+        conditionFor(mutex).await()
     }
 
     override fun waitTimeout(mutex: SDLMutex, timeoutMs: Int): Boolean {
-        lock.lock()
-        return try {
-            condition.await(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
-        } finally {
-            lock.unlock()
+        val condition = conditionFor(mutex)
+        if (timeoutMs < 0) {
+            condition.await()
+            return true
         }
+        return condition.await(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     override fun signal() {
-        condition.signal()
+        for ((mutex, condition) in conditions) {
+            mutex.lock.lock()
+            try {
+                condition.signal()
+            } finally {
+                mutex.lock.unlock()
+            }
+        }
     }
 
     override fun broadcast() {
-        condition.signalAll()
+        for ((mutex, condition) in conditions) {
+            mutex.lock.lock()
+            try {
+                condition.signalAll()
+            } finally {
+                mutex.lock.unlock()
+            }
+        }
     }
 
     override fun close() {
-        // Condition has no destroy.
+        conditions.clear()
     }
 }
 
@@ -433,13 +452,23 @@ internal class JvmSDLCamera internal constructor(ptr: Long, private val cameraId
     override fun acquireFrame(): SDLSurface? {
         val surface = Jni.acquireCameraFrame(check())
         if (surface == 0L) return null
-        return JvmSDLSurface(surface, owned = false)
+        return JvmSDLSurface(
+            surface,
+            owned = false,
+            onRelease = {
+                val camera = ptrValue
+                if (camera != 0L) Jni.releaseCameraFrame(camera, surface)
+            },
+        )
     }
 
     override fun releaseFrame(frame: SDLSurface) {
         val native = frame as? JvmSDLSurface
             ?: throw IllegalArgumentException("frame is not a JVM SDL surface")
-        Jni.releaseCameraFrame(check(), native.ptr)
+        val surface = native.surface
+        if (surface == 0L) return
+        native.surface = 0L
+        Jni.releaseCameraFrame(check(), surface)
     }
 
     override fun close() {

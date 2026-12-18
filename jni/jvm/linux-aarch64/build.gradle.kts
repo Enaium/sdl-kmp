@@ -156,8 +156,8 @@ mavenPublishing {
         inceptionYear.set("2026")
         licenses {
             license {
-                name.set("Zlib")
-                url.set("https://opensource.org/license/zlib")
+                name.set("MIT")
+                url.set("https://opensource.org/license/mit")
                 distribution.set("repo")
             }
         }
