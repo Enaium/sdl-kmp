@@ -524,22 +524,32 @@ expect object SDL {
     /** The name of the audio device with the given [deviceId], or null. */
     fun getAudioDeviceName(deviceId: Int): String?
 
-    /** Opens an audio device with the given [spec]. */
+    /**
+     * Opens an audio device with the given [spec]. [deviceId] may be
+     * [SDLAudioDeviceID.DEFAULT_PLAYBACK]/[SDLAudioDeviceID.DEFAULT_RECORDING]
+     * or an ID from [audioPlaybackDevices]/[audioRecordingDevices]. The
+     * returned device's `id` is the logical device ID accepted by
+     * [pauseAudioDevice], [resumeAudioDevice] and [isAudioDevicePaused].
+     */
     fun openAudioDevice(deviceId: Int, spec: SDLAudioSpec): SDLAudioDevice
 
-    /** Opens a device with an attached stream; the device is started automatically. */
+    /**
+     * Opens a device with an attached stream. The stream starts paused; use
+     * `stream.devicePaused = false` or `stream.resume()` to start playback, and
+     * `stream.pause()`/`stream.resume()` to control it afterwards.
+     */
     fun openAudioDeviceStream(deviceId: Int, spec: SDLAudioSpec): SDLAudioStream
 
     /** Creates a stream converting [srcSpec] into [dstSpec]. */
     fun createAudioStream(srcSpec: SDLAudioSpec, dstSpec: SDLAudioSpec): SDLAudioStream
 
-    /** Pauses playback on the device with [deviceId]. */
+    /** Pauses playback on the logical device opened with [openAudioDevice] (its `id`). */
     fun pauseAudioDevice(deviceId: Int)
 
-    /** Resumes playback on the device with [deviceId]. */
+    /** Resumes playback on the logical device opened with [openAudioDevice] (its `id`). */
     fun resumeAudioDevice(deviceId: Int)
 
-    /** Whether the device with [deviceId] is currently paused. */
+    /** Whether the logical device opened with [openAudioDevice] (its `id`) is paused. */
     fun isAudioDevicePaused(deviceId: Int): Boolean
 
     /** Loads a WAV file, or null on failure. */

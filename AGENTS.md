@@ -89,6 +89,11 @@ audio drivers.
 ./gradlew :sdl-kmp:jvmTest
 ./gradlew :sdl-kmp:macosArm64Test      # macOS
 ./gradlew :sdl-kmp:linuxX64Test        # Linux
+# Native tests shared by all native targets: sdl-kmp/src/nativeTest (plus
+# target-specific src/<target>Test, e.g. src/mingwX64Test for Windows-only
+# win32/WASAPI/D3D12 tests). Cross-compile the Windows test binary on
+# macOS/Linux (Homebrew mingw-w64) and run it on a Windows host:
+./gradlew :sdl-kmp:linkDebugTestMingwX64
 
 # Android AAR
 ./gradlew :android-jvm:assembleDebug

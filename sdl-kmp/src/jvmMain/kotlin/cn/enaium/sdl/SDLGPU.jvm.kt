@@ -725,11 +725,11 @@ actual object SDLGPU {
             SDLGPUShaderFormat.SPIRV or SDLGPUShaderFormat.MSL or SDLGPUShaderFormat.DXIL or SDLGPUShaderFormat.DXBC or SDLGPUShaderFormat.METALLIB,
         )
 
-    actual fun createDevice(debugMode: Boolean): SDLGPUDevice? {
+    actual fun createDevice(debugMode: Boolean, shaderFormats: Int): SDLGPUDevice? {
         // format_flags=0 means "any shader format" per the SDL3 docs, but some
-        // bundled SDL builds reject it; pass the formats we support explicitly.
-        val formats = SDLGPUShaderFormat.SPIRV or SDLGPUShaderFormat.MSL or
-            SDLGPUShaderFormat.DXIL or SDLGPUShaderFormat.DXBC or SDLGPUShaderFormat.METALLIB
+        // bundled SDL builds reject it, so callers pass the formats they can
+        // supply (defaulting to all supported formats).
+        val formats = shaderFormats
         return createGpuDeviceWithVulkanLoaderFallback(
             System.getProperty("os.name").orEmpty().startsWith("Mac"),
         ) {

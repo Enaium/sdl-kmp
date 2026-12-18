@@ -214,6 +214,9 @@ kotlin {
             }
             defaultSourceSet.kotlin.srcDir("src/nativeMain/kotlin")
         }
+        // Native tests shared by every native target (macos/linux/mingw);
+        // target-specific tests still live in src/<target>Test.
+        compilations.getByName("test").defaultSourceSet.kotlin.srcDir("src/nativeTest/kotlin")
     }
 
     // ==================== Source sets ====================

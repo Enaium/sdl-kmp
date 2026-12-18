@@ -31,7 +31,7 @@ package cn.enaium.sdl
 actual object SDLGPU {
     actual val isSupported: Boolean get() = sdl_kmp_GPU_IsSupported() != 0
 
-    actual fun createDevice(debugMode: Boolean): SDLGPUDevice? = null
+    actual fun createDevice(debugMode: Boolean, shaderFormats: Int): SDLGPUDevice? = null
 
     actual val drivers: List<String> get() = emptyList()
 }

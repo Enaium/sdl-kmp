@@ -373,7 +373,13 @@ object SDLAudioFormat {
     val F32: Int get() = if (hostIsLittleEndian) F32LE else F32BE
 }
 
-/** Audio device IDs (values match SDL3's SDL_AudioDeviceID). */
+/**
+ * Audio device tokens (values match SDL3's SDL_AudioDeviceID).
+ *
+ * [DEFAULT_PLAYBACK]/[DEFAULT_RECORDING] may only be passed when opening a
+ * device (`openAudioDevice`/`openAudioDeviceStream`); SDL's pause/resume/query
+ * functions require the logical ID of an opened device.
+ */
 object SDLAudioDeviceID {
     const val DEFAULT_PLAYBACK: Int = -1
     const val DEFAULT_RECORDING: Int = -2

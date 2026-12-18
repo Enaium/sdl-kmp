@@ -754,10 +754,17 @@ expect object SDLGPU {
     val isSupported: Boolean
 
     /**
-     * Creates a GPU device. [flags] may contain SDL_GPU_DEVICE_DEBUGMODE.
-     * Returns null on failure.
+     * Creates a GPU device able to consume shaders in [shaderFormats]
+     * (a bitmask of [SDLGPUShaderFormat] values). SDL picks the first driver
+     * whose backend supports at least one of the requested formats, so pass
+     * only the formats your application can actually supply (e.g. MSL or
+     * SPIR-V to exclude Direct3D 12 on Windows). Returns null on failure.
      */
-    fun createDevice(debugMode: Boolean = false): SDLGPUDevice?
+    fun createDevice(
+        debugMode: Boolean = false,
+        shaderFormats: Int = SDLGPUShaderFormat.SPIRV or SDLGPUShaderFormat.MSL or
+            SDLGPUShaderFormat.DXIL or SDLGPUShaderFormat.DXBC or SDLGPUShaderFormat.METALLIB,
+    ): SDLGPUDevice?
 
     /** The names of the available GPU drivers. */
     val drivers: List<String>

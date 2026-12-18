@@ -114,12 +114,11 @@ class BouncingBoxDemo(
                     event.keycode == SDLKeycode.ESCAPE -> running = false
                     event.keycode == SDLKeycode.SPACE -> {
                         paused = !paused
-                        if (bounceStream != null) {
-                            if (paused) {
-                                SDL.pauseAudioDevice(SDLAudioDeviceID.DEFAULT_PLAYBACK)
-                            } else {
-                                SDL.resumeAudioDevice(SDLAudioDeviceID.DEFAULT_PLAYBACK)
-                            }
+                        // Control the stream's device through the stream: the
+                        // DEFAULT_PLAYBACK token is only valid when opening a
+                        // device, not for SDL_PauseAudioDevice/SDL_ResumeAudioDevice.
+                        bounceStream?.let {
+                            if (paused) it.pause() else it.resume()
                             println("audio ${if (paused) "paused" else "resumed"}")
                         }
                     }
@@ -414,11 +413,9 @@ fun createBouncingBoxDemo(maxFrames: Int): BouncingBoxDemo? {
             // SDL_OpenAudioDeviceStream opens the device in a PAUSED
             // state; without this no audio is heard (all platforms).
             it.devicePaused = false
-            SDL.resumeAudioDevice(SDLAudioDeviceID.DEFAULT_PLAYBACK)
             println(
                 "Audio stream: input=${it.inputSpec} output=${it.outputSpec} " +
-                    "gain=${it.gain} streamPaused=${it.devicePaused} " +
-                    "devicePaused=${SDL.isAudioDevicePaused(SDLAudioDeviceID.DEFAULT_PLAYBACK)}",
+                    "gain=${it.gain} streamPaused=${it.devicePaused}",
             )
         }
     } catch (e: Throwable) {

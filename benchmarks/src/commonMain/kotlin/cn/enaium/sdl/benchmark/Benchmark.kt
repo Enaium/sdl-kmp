@@ -523,7 +523,12 @@ private fun runGpuBenchmark(
         SDL.setHint("SDL_GPU_DRIVER", gpuDriver)
         println("BENCH_INFO variant=gpu requested_driver=$gpuDriver")
     }
-    val device = SDLGPU.createDevice()
+    // The benchmark ships MSL and SPIR-V shaders only; ask for a device that
+    // supports them (Metal on macOS, Vulkan on Windows/Linux/Android) so
+    // Windows does not fall into Direct3D 12, which needs DXBC/DXIL.
+    val device = SDLGPU.createDevice(
+        shaderFormats = SDLGPUShaderFormat.MSL or SDLGPUShaderFormat.SPIRV,
+    )
     if (device == null) {
         println("BENCH_SKIP variant=gpu reason=no-gpu-device error=${SDL.error()}")
         return

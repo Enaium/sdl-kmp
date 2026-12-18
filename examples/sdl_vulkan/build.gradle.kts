@@ -25,7 +25,8 @@ val hostOs = OperatingSystem.current()
 // The demo C code is compiled per native target into a static library and
 // embedded into the cinterop klib, mirroring how sdl-kmp embeds libSDL3.a.
 // Apple targets build on macOS; linuxX64 on Linux hosts; mingwX64 is
-// cross-compiled on Linux hosts with the x86_64-w64-mingw32 toolchain.
+// cross-compiled with the x86_64-w64-mingw32 toolchain (Linux, or macOS with
+// Homebrew mingw-w64).
 fun hasMingwCrossToolchain(): Boolean {
     val name = "x86_64-w64-mingw32-gcc"
     return System.getenv("PATH")?.split(File.pathSeparator).orEmpty().any { dir ->
@@ -38,7 +39,8 @@ fun canBuildNativeTarget(targetName: String): Boolean {
     return when {
         hostOs.isMacOsX && targetName == "macosArm64" -> true
         hostOs.isLinux && targetName == "linuxX64" -> true
-        hostOs.isLinux && targetName == "mingwX64" && hasMingwCrossToolchain() -> true
+        // Homebrew's mingw-w64 provides the same cross toolchain on macOS.
+        (hostOs.isLinux || hostOs.isMacOsX) && targetName == "mingwX64" && hasMingwCrossToolchain() -> true
         else -> false
     }
 }
@@ -188,6 +190,17 @@ if (hostOs.isMacOsX) {
             "-DCMAKE_OSX_ARCHITECTURES=arm64",
             "-DCMAKE_SYSTEM_PROCESSOR=arm64",
             "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
+        ),
+    )
+    // Cross-compile the MinGW static library with Homebrew's
+    // x86_64-w64-mingw32 toolchain (canBuildNativeTarget gates on it).
+    registerNativeBuildTasks(
+        "mingwX64",
+        listOf(
+            "-DCMAKE_SYSTEM_NAME=Windows",
+            "-DCMAKE_SYSTEM_PROCESSOR=x86_64",
+            "-DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc",
+            "-DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++",
         ),
     )
 } else if (hostOs.isLinux) {

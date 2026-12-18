@@ -1727,11 +1727,13 @@ actual object SDL {
         get() = memScoped {
             val count = alloc<IntVar>()
             val displays = SDL_GetDisplays(count.ptr)
-            val n = count.value
             if (displays != null) {
-                nativeHeap.free(displays)
+                // SDL owns this allocation and frees it with SDL_free; on
+                // Windows SDL uses a different heap than nativeHeap.free, so
+                // mixing them corrupts the heap.
+                SDL_free(displays)
             }
-            n
+            count.value
         }
 
     actual fun getDisplay(index: Int): SDLDisplay {
@@ -1743,7 +1745,7 @@ actual object SDL {
                 require(index in 0 until count.value) { "display index out of range: $index" }
                 return NativeSDLDisplay(displays[index].toInt())
             } finally {
-                nativeHeap.free(displays)
+                SDL_free(displays)
             }
         } finally {
             nativeHeap.free(count)
@@ -1830,11 +1832,15 @@ actual object SDL {
             if (devices == null) {
                 emptyList()
             } else {
-                val list = ArrayList<Int>(count.value)
-                for (i in 0 until count.value) {
-                    list.add(devices[i].toInt())
+                try {
+                    val list = ArrayList<Int>(count.value)
+                    for (i in 0 until count.value) {
+                        list.add(devices[i].toInt())
+                    }
+                    list
+                } finally {
+                    SDL_free(devices)
                 }
-                list
             }
         }
 
@@ -1845,11 +1851,15 @@ actual object SDL {
             if (devices == null) {
                 emptyList()
             } else {
-                val list = ArrayList<Int>(count.value)
-                for (i in 0 until count.value) {
-                    list.add(devices[i].toInt())
+                try {
+                    val list = ArrayList<Int>(count.value)
+                    for (i in 0 until count.value) {
+                        list.add(devices[i].toInt())
+                    }
+                    list
+                } finally {
+                    SDL_free(devices)
                 }
-                list
             }
         }
 
@@ -1968,15 +1978,19 @@ actual object SDL {
     actual fun getTouchFingers(touchId: Int): List<SDLTouchFinger> = memScoped {
         val count = alloc<IntVar>()
         val fingers = SDL_GetTouchFingers(touchId.toLong().toULong(), count.ptr) ?: return emptyList()
-        (0 until count.value).mapNotNull { i ->
-            val f = fingers[i] ?: return@mapNotNull null
-            SDLTouchFinger(
-                id = f.pointed.id.toULong(),
-                x = f.pointed.x,
-                y = f.pointed.y,
-                pressure = f.pointed.pressure,
-                down = true,
-            )
+        try {
+            (0 until count.value).mapNotNull { i ->
+                val f = fingers[i] ?: return@mapNotNull null
+                SDLTouchFinger(
+                    id = f.pointed.id.toULong(),
+                    x = f.pointed.x,
+                    y = f.pointed.y,
+                    pressure = f.pointed.pressure,
+                    down = true,
+                )
+            }
+        } finally {
+            SDL_free(fingers)
         }
     }
 
@@ -2157,11 +2171,15 @@ actual object SDL {
             if (ids == null) {
                 emptyList()
             } else {
-                val list = ArrayList<Int>(count.value)
-                for (i in 0 until count.value) {
-                    list.add(ids[i].toInt())
+                try {
+                    val list = ArrayList<Int>(count.value)
+                    for (i in 0 until count.value) {
+                        list.add(ids[i].toInt())
+                    }
+                    list
+                } finally {
+                    SDL_free(ids)
                 }
-                list
             }
         }
 
@@ -2178,11 +2196,15 @@ actual object SDL {
             if (ids == null) {
                 emptyList()
             } else {
-                val list = ArrayList<Int>(count.value)
-                for (i in 0 until count.value) {
-                    list.add(ids[i].toInt())
+                try {
+                    val list = ArrayList<Int>(count.value)
+                    for (i in 0 until count.value) {
+                        list.add(ids[i].toInt())
+                    }
+                    list
+                } finally {
+                    SDL_free(ids)
                 }
-                list
             }
         }
 

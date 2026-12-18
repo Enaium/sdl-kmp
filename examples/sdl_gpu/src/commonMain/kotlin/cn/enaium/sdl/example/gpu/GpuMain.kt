@@ -80,8 +80,13 @@ fun runExample() {
     println("SDL ${SDL.version()} (${SDL.revision()})")
     println("Video driver: ${SDL.getCurrentVideoDriver()}")
 
-    val device = SDLGPU.createDevice() ?: error("SDL_CreateGPUDevice failed: ${SDL.error()}")
-        println("GPU drivers: ${SDLGPU.drivers}")
+    // Only MSL and SPIR-V shaders are shipped below. Requesting exactly those
+    // formats lets SDL pick Metal on macOS and Vulkan on Windows/Linux/Android
+    // instead of Direct3D 12 (whose DXBC/DXIL formats this demo does not have).
+    val device = SDLGPU.createDevice(
+        shaderFormats = SDLGPUShaderFormat.MSL or SDLGPUShaderFormat.SPIRV,
+    ) ?: error("SDL_CreateGPUDevice failed: ${SDL.error()}")
+    println("GPU drivers: ${SDLGPU.drivers}")
     println("GPU shader formats: 0x${device.shaderFormats.toString(16)}")
 
     SDL.createWindow(

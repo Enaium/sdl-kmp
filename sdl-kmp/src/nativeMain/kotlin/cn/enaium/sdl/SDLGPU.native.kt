@@ -1138,14 +1138,12 @@ actual object SDLGPU {
             null,
         )
 
-    actual fun createDevice(debugMode: Boolean): SDLGPUDevice? {
+    actual fun createDevice(debugMode: Boolean, shaderFormats: Int): SDLGPUDevice? {
         // format_flags=0 means "any shader format" per the SDL3 docs, but
         // SDL_GPU_FillProperties only sets the shader properties for formats
         // present in the mask; with 0 no backend's PrepareDriver accepts the
-        // device, so pass the formats we support explicitly.
-        val formats = SDLGPUShaderFormat.SPIRV.toUInt() or SDLGPUShaderFormat.MSL.toUInt() or
-            SDLGPUShaderFormat.DXIL.toUInt() or SDLGPUShaderFormat.DXBC.toUInt() or
-            SDLGPUShaderFormat.METALLIB.toUInt()
+        // device, so pass the formats the app can supply explicitly.
+        val formats = shaderFormats.toUInt()
         return createGpuDeviceWithVulkanLoaderFallback(Platform.osFamily == OsFamily.MACOSX) {
             SDL_CreateGPUDevice(formats, debugMode, null as String?)?.let { NativeSDLGPUDevice(it) }
         }
