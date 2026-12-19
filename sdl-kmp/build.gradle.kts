@@ -653,7 +653,7 @@ tasks.register<Exec>("linkWasmSdl") {
 // "@enaium/sdl-kmp"` before running the Kotlin/Wasm module, so no asset
 // extraction step is involved.
 //
-// The package version is the project version (1.0.17-fixed.3.4.22): the
+// The package version is the project version (1.0.18-fixed.3.4.22): the
 // wrapper's own version plus `-fixed.<pinned SDL release>`. That string is
 // valid semver, so Maven and npm share one version.
 
@@ -727,7 +727,7 @@ tasks.register<Exec>("publishWasmNpm") {
             "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n",
         )
     }
-    // The version (1.0.17-fixed.3.4.22) is a semver prerelease, so npm
+    // The version (1.0.18-fixed.3.4.22) is a semver prerelease, so npm
     // requires an explicit tag; `latest` keeps `npm i @enaium/sdl-kmp` working.
     commandLine("npm", "publish", "--access", "public", "--tag", "latest")
 }

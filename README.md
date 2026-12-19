@@ -15,7 +15,7 @@ wrapping upstream SDL 3.4.22 unmodified.
 - **JVM** — a per-OS/arch `sdl-kmp-jni-jvm-*` artifact carries `libsdl_jni`;
   `NativeLoader` extracts and loads it from the classpath automatically.
 - **Version scheme** — `<wrapper>-fixed.<SDL release>`, e.g.
-  `1.0.17-fixed.3.4.22`.
+  `1.0.18-fixed.3.4.22`.
 
 ## Supported platforms
 
@@ -39,7 +39,7 @@ Not supported: watchOS (no SDL3 support) and visionOS (no Kotlin/Native target).
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("cn.enaium.sdl:sdl-kmp:1.0.17-fixed.3.4.22")
+            implementation("cn.enaium.sdl:sdl-kmp:1.0.18-fixed.3.4.22")
         }
     }
 }
